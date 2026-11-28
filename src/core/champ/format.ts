@@ -26,6 +26,15 @@ interface RoundShape {
 export const KNOCKOUT_FORMAT_ROUND = 25;
 
 /**
+ * The first round where the races of one stage start together: all four
+ * quarter-finals at 20:00, both semis three minutes later, then the final.
+ * Before it every session had a slot of its own, one after another. Only the
+ * clock changes - the seed stays on the old numbering (`seedMs`), so the
+ * results are the same either way.
+ */
+export const PARALLEL_STAGES_ROUND = 36;
+
+/**
  * Version 1, up to round 24: enough heats to fit everybody, the top finishers
  * of each going through, repeated until one grid is left. It sent a single car
  * through from each of 10 heats at 100 entries and called three groups
@@ -140,11 +149,16 @@ export function snakeSeed(order: string[], groups: number): string[][] {
 export function planSessions(qualiOrder: string[], round: number): SessionPlan[] {
   const shapes = roundShapes(qualiOrder.length, round);
   const sessions: SessionPlan[] = [];
+  const parallel = round >= PARALLEL_STAGES_ROUND;
+  /** The session's place in the day, which seeds it. */
   let slot = 0;
+  /** The day's start slots: one per stage when its races run side by side. */
+  let start = 0;
 
   shapes.forEach((shape, r) => {
     const grids = r === 0 ? snakeSeed(qualiOrder, shape.groups) : [];
     for (let g = 0; g < shape.groups; g++) {
+      const at = parallel ? start : slot;
       sessions.push({
         id: `r${r}g${g}`,
         kind: 'heat',
@@ -152,9 +166,11 @@ export function planSessions(qualiOrder: string[], round: number): SessionPlan[]
         round: r,
         grid: grids[g] ?? [],
         advance: shape.advance,
-        offsetMs: slot++ * SESSION_GAP_MS,
+        offsetMs: at * SESSION_GAP_MS,
+        seedMs: slot++ * SESSION_GAP_MS,
       });
     }
+    start = parallel ? start + 1 : slot;
   });
 
   sessions.push({
@@ -164,7 +180,8 @@ export function planSessions(qualiOrder: string[], round: number): SessionPlan[]
     round: shapes.length,
     grid: shapes.length ? [] : qualiOrder,
     advance: 0,
-    offsetMs: slot * SESSION_GAP_MS,
+    offsetMs: start * SESSION_GAP_MS,
+    seedMs: slot * SESSION_GAP_MS,
   });
 
   return sessions;
