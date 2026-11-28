@@ -1982,7 +1982,7 @@ async function serverRaceDayTest(): Promise<void> {
   let same = !!replay && replay.size === source.results.get(raceId)!.sessions.length;
   for (const s of source.results.get(raceId)!.sessions) {
     const plan = plans.find((p) => p.id === s.sessionId)!;
-    const sim = new SessionSim(card.trackId, lapsFor(plan), replayDriversFor(s.grid, replay?.get(s.sessionId) ?? {}, setupsFor(card.round, card.entries)), card.seed + plan.offsetMs, card.physics);
+    const sim = new SessionSim(card.trackId, lapsFor(plan), replayDriversFor(s.grid, replay?.get(s.sessionId) ?? {}, setupsFor(card.round, card.entries)), card.seed + plan.seedMs, card.physics);
     sim.runToEnd();
     if (JSON.stringify(sim.result(s.sessionId, s.grid)) !== JSON.stringify(s)) same = false;
   }
@@ -2066,7 +2066,7 @@ function functionsCalendarTest(): void {
     status: totalMs === null ? 'dnf' : 'finished', gridPos: 1,
   });
   let ends = true;
-  for (const n of [2, 7, 10, 11, 19, 20, 21, 31, 41, 64, 100, 150]) for (const round of [24, 42]) {
+  for (const n of [2, 7, 10, 11, 19, 20, 21, 31, 41, 64, 100, 150]) for (const round of [24, 35, 42]) {
     const card = fakeCard(round, seedIds(n));
     const last = sessionWindows(card).at(-1)!;
     const lastId = last.session.id;
@@ -2081,6 +2081,29 @@ function functionsCalendarTest(): void {
     }
   }
   check('and see the broadcast end when the app does, for any size of grid', ends);
+
+  // From PARALLEL_STAGES_ROUND the races of a stage start together; the seeds
+  // stay on the old one-after-another numbering so no result moves.
+  {
+    const gap = 3 * 60_000;
+    const plan = (round: number) => sessionWindows(fakeCard(round, seedIds(35)));
+    const before = plan(35);
+    const after = plan(42);
+    const at = (w: (typeof after)[number]) => (w.startsAt - after[0].startsAt) / gap;
+    check(
+      'four quarter-finals start together, then both semis, then the final',
+      after.map(at).join(',') === '0,0,0,0,1,1,2',
+      after.map(at).join(','),
+    );
+    check(
+      'and each still runs on the seed it had one after another',
+      after.map((w) => w.session.seedMs / gap).join(',') === '0,1,2,3,4,5,6',
+    );
+    check(
+      'rounds before it keep a slot per session',
+      before.every((w, i) => w.startsAt - before[0].startsAt === i * gap && w.session.seedMs === w.session.offsetMs),
+    );
+  }
 }
 
 function coinsTest(): void {

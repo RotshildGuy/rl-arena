@@ -66,8 +66,15 @@ export interface SessionPlan {
   grid: string[];
   /** How many cars go through to the next round. 0 for the final. */
   advance: number;
-  /** Lights out, relative to the race day's start time. */
+  /** Lights out, relative to the race day's start time. Races of one knockout stage share it. */
   offsetMs: number;
+  /**
+   * What the session's simulation is seeded with, on top of the card's seed.
+   * It is the session's place in the day times the gap - which was its start
+   * offset back when every session had a slot of its own - and it never changes,
+   * so a stage moving to parallel starts cannot change any result.
+   */
+  seedMs: number;
 }
 
 export interface QualiLap {

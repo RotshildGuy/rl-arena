@@ -398,16 +398,16 @@ function LiveBanner({
           <div className="small muted">
             {racing ? (
               <>
-                {c.sinceStart(status.current?.session.name ?? '', Math.floor(elapsed / 1000))}
+                {c.sinceStart(status.currentName, Math.floor(elapsed / 1000))}
               </>
             ) : preStart && status.next ? (
               <>
-                {c.startIn(status.next.session.name)}{' '}
+                {c.startIn(status.nextName)}{' '}
                 <span className="mono">{untilText(status.next.startsAt - now)}</span>
               </>
             ) : status.next ? (
               <>
-                {c.endedNext(status.current?.session.name ?? '', status.next.session.name)}{' '}
+                {c.endedNext(status.currentName, status.nextName)}{' '}
                 <span className="mono">{untilText(status.next.startsAt - now)}</span>
               </>
             ) : (
@@ -417,7 +417,7 @@ function LiveBanner({
         </div>
         <div style={{ flex: 1 }} />
         {!racing && status.current && (
-          <button onClick={onReport}>{c.sessionResults(status.current.session.name)}</button>
+          <button onClick={onReport}>{c.sessionResults(status.currentName)}</button>
         )}
         <button className="primary" onClick={onWatch}>
           {racing ? c.watchNow : preStart ? c.watchFromStart : c.toBroadcast}

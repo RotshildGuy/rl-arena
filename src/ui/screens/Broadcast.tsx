@@ -10,10 +10,10 @@ import { getArena } from '../../storage/arena';
 import { SessionSim, policiesFor, replayDriversFor, setupsFor, type SimCar } from '../../core/champ/sim';
 import { ReplayDriver, type DayReplay } from '../../core/champ/replay';
 import { lapsFor } from '../../core/champ/format';
-import { dayState, dayStatus, liveSession, sessionWindows } from '../../core/champ/timing';
+import { dayState, dayStatus, liveSession, sessionWindows, stageName, stageOf, type SessionWindow } from '../../core/champ/timing';
 import { STEP_MS, type RacingSnapshot } from '../../core/games/racing/env';
 import { hasTrack } from '../../core/games/racing/tracks';
-import type { RaceCard } from '../../core/champ/types';
+import type { RaceCard, RaceResult } from '../../core/champ/types';
 import { lapTime, raceTime, timeText, untilText } from '../format';
 import { useIsPortrait, useWakeLock } from '../device';
 import { track } from '../../storage/metrics';
@@ -123,6 +123,16 @@ export function Broadcast() {
   return <BroadcastStage card={card} now={now} onExit={() => openRace(card.id, 'report')} onHome={() => go('championship')} />;
 }
 
+/**
+ * Which race of a stage to put on screen when its races run side by side: the
+ * one with the viewer's car in it, else the first. Later stages' grids are on
+ * the result, which exists from the lights.
+ */
+function pickInStage(stage: SessionWindow[], result: RaceResult | null, mine: Set<string>): string {
+  const gridOf = (w: SessionWindow) => result?.sessions.find((s) => s.sessionId === w.session.id)?.grid ?? w.session.grid;
+  return (stage.find((w) => gridOf(w).some((id) => mine.has(id))) ?? stage[0]).session.id;
+}
+
 function BroadcastStage({
   card,
   now,
@@ -150,7 +160,14 @@ function BroadcastStage({
   const started = now >= card.startsAt;
   /** Bumped to ask again for a replay that was not there. */
   const [attempt, setAttempt] = useState(0);
-  const [sessionId, setSessionId] = useState<string>(() => live?.session.id ?? windows[windows.length - 1]?.session.id);
+  const myCars = useMemo(
+    () => new Set(state ? state.entries.filter((e) => e.uid === state.uid).map((e) => e.id) : []),
+    [state],
+  );
+  const liveStage = live ? stageOf(windows, live) : [];
+  const [sessionId, setSessionId] = useState<string>(() =>
+    live ? pickInStage(liveStage, state?.results.get(card.id) ?? null, myCars) : windows[windows.length - 1]?.session.id,
+  );
   const [camera, setCamera] = useState<Camera>('director');
   // A wide circuit inside a tall viewport letterboxes badly. In portrait the
   // canvas keeps its own aspect and the timing tower takes the space underneath
@@ -205,9 +222,13 @@ function BroadcastStage({
 
   // A live day pulls the viewer along with it: when the next session starts, the
   // broadcast follows, the same way a television feed would.
+  // When a stage's races run side by side the viewer may pick any of them; the
+  // feed only moves them on once that stage is over.
   useEffect(() => {
-    if (live && live.session.id !== sessionId) setSessionId(live.session.id);
-  }, [live, sessionId]);
+    if (!live || liveStage.some((w) => w.session.id === sessionId)) return;
+    setSessionId(pickInStage(liveStage, state?.results.get(card.id) ?? null, myCars));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.session.id, sessionId]);
 
   /** The race `source` belongs to. */
   const sourceFor = useRef('');
@@ -258,10 +279,7 @@ function BroadcastStage({
   const grid = storedSession?.grid.length ? storedSession.grid : window_?.session.grid ?? [];
 
   const entryById = useMemo(() => new Map(card.entries.map((e) => [e.id, e])), [card]);
-  const myIds = useMemo(
-    () => new Set(state ? state.entries.filter((e) => e.uid === state.uid).map((e) => e.id) : []),
-    [state],
-  );
+  const myIds = myCars;
 
   /** Livery per grid slot: one colour per team, and a number of its own on every car. */
   // Paint bought in the shop, checked against what each team has earned.
@@ -311,7 +329,7 @@ function BroadcastStage({
       devTrack ?? card.trackId,
       lapsFor(window_.session),
       cars,
-      card.seed + window_.session.offsetMs,
+      card.seed + window_.session.seedMs,
       card.physics,
     );
   }, [source, window_, grid, entryById, card]);
@@ -541,8 +559,8 @@ function BroadcastStage({
   // next set of lights.
   const nextSession = useMemo(() => {
     const status = dayStatus(card, state?.results.get(card.id), now);
-    return status.next && status.current?.session.id === sessionId ? status.next : null;
-  }, [card, state, now, sessionId]);
+    return status.next && status.current?.startsAt === window_?.startsAt ? status.next : null;
+  }, [card, state, now, window_]);
   const toLights = playing ? prerollRef.current - now : -1;
   const preStart = toLights > 0;
   const sim = simRef.current;
@@ -588,12 +606,16 @@ function BroadcastStage({
         {windows.length > 1 && (
           <select
             value={sessionId}
-            disabled={isLive}
+            disabled={isLive && liveStage.length < 2}
             style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
             onChange={(e) => setSessionId(e.target.value)}
           >
             {windows.map((w) => (
-              <option key={w.session.id} value={w.session.id}>
+              <option
+                key={w.session.id}
+                value={w.session.id}
+                disabled={isLive && !liveStage.some((x) => x.session.id === w.session.id)}
+              >
                 {w.session.name} · {timeText(w.startsAt)}
               </option>
             ))}
@@ -735,7 +757,7 @@ function BroadcastStage({
                 starts - and let the viewer read this one's result meanwhile. */}
             {isLive && nextSession && (
               <div className="pill" style={{ fontSize: 15 }}>
-                {b.startsIn(nextSession.session.name)}{' '}
+                {b.startsIn(stageName(windows, nextSession))}{' '}
                 <span className="mono">{untilText(nextSession.startsAt - now)}</span>
               </div>
             )}
