@@ -101,9 +101,9 @@ export function RaceReport() {
             </span>
             <span>
               {status.phase === 'racing'
-                ? r.stillRunning(status.current?.session.name ?? r.theSession)
+                ? r.stillRunning(status.currentName || r.theSession)
                 : status.next
-                  ? r.startsIn(status.next.session.name, untilText(status.next.startsAt - now))
+                  ? r.startsIn(status.nextName, untilText(status.next.startsAt - now))
                   : r.notOver}
             </span>
             <div style={{ flex: 1 }} />

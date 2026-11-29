@@ -64,15 +64,21 @@ const RETIREMENT_GRACE_MS = 8000;
 
 /* The first round on the knockout ladder (KNOCKOUT_FORMAT_ROUND in format.ts). */
 const KNOCKOUT_FORMAT_ROUND = 25;
+/* The first round whose stages start their races together (PARALLEL_STAGES_ROUND in format.ts). */
+const PARALLEL_STAGES_ROUND = 36;
 
-/* How many sessions run before the final: one slot per group of every round. */
+/*
+ * How many start slots come before the final: one per group of every round,
+ * or from PARALLEL_STAGES_ROUND one per round, its races side by side.
+ */
 function heatSlots(n, round) {
+  const parallel = round >= PARALLEL_STAGES_ROUND;
   if (round < KNOCKOUT_FORMAT_ROUND) {
     let count = n;
     let slots = 0;
     while (count > GRID_SIZE) {
       const groups = Math.ceil(count / GRID_SIZE);
-      slots += groups;
+      slots += parallel ? 1 : groups;
       count = groups * Math.max(2, Math.floor(GRID_SIZE / groups));
     }
     return slots;
@@ -83,8 +89,8 @@ function heatSlots(n, round) {
   // Knockout rounds of bracket, bracket/2 ... 2 races, or 3/4 of a bracket of
   // heats feeding the knockout rounds below it (see roundShapesV2).
   const full = bracket === 2 || n > (GRID_SIZE * bracket * 3) / 4;
-  let slots = full ? bracket : (bracket * 3) / 4;
-  for (let g = full ? bracket / 2 : bracket / 4; g >= 2; g /= 2) slots += g;
+  let slots = parallel ? 1 : full ? bracket : (bracket * 3) / 4;
+  for (let g = full ? bracket / 2 : bracket / 4; g >= 2; g /= 2) slots += parallel ? 1 : g;
   return slots;
 }
 

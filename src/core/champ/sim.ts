@@ -327,7 +327,7 @@ export function runRaceDay(card: RaceCard, weights: Map<string, string>, replay?
       if (cars.length === 0) continue;
       const recorders = replay ? cars.map((c) => new RecordingDriver(c.policy)) : null;
       const driven = recorders ? cars.map((c, i) => ({ ...c, policy: recorders[i] })) : cars;
-      const sim = new SessionSim(card.trackId, lapsFor(session), driven, card.seed + session.offsetMs, card.physics);
+      const sim = new SessionSim(card.trackId, lapsFor(session), driven, card.seed + session.seedMs, card.physics);
       sim.runToEnd();
       if (replay && recorders) {
         replay.set(session.id, Object.fromEntries(cars.map((c, i) => [c.entryId, encodeActions(recorders[i].actions)])));

@@ -93,6 +93,9 @@ export interface DayStatus {
   next: SessionWindow | null;
   /** Sessions whose flag has already fallen - their results may be shown. */
   finished: Set<string>;
+  /** `current` and `next` by name - the whole stage's when its races run together. */
+  currentName: string;
+  nextName: string;
 }
 
 /**
@@ -109,7 +112,7 @@ export function dayStatus(card: RaceCard, result: RaceResult | null | undefined,
   const windows = sessionWindows(card);
   const finished = new Set<string>();
   if (!windows.length) {
-    return { phase: 'done', current: null, currentEndsAt: 0, next: null, finished };
+    return { phase: 'done', current: null, currentEndsAt: 0, next: null, finished, currentName: '', nextName: '' };
   }
 
   for (const w of windows) {
@@ -117,24 +120,62 @@ export function dayStatus(card: RaceCard, result: RaceResult | null | undefined,
   }
 
   if (now < windows[0].startsAt) {
-    return { phase: 'upcoming', current: null, currentEndsAt: 0, next: windows[0], finished };
+    return {
+      phase: 'upcoming',
+      current: null,
+      currentEndsAt: 0,
+      next: windows[0],
+      finished,
+      currentName: '',
+      nextName: stageName(windows, windows[0]),
+    };
   }
 
   const last = windows[windows.length - 1];
   if (now >= sessionEndsAt(last, result)) {
-    return { phase: 'done', current: last, currentEndsAt: sessionEndsAt(last, result), next: null, finished };
+    return {
+      phase: 'done',
+      current: last,
+      currentEndsAt: sessionEndsAt(last, result),
+      next: null,
+      finished,
+      currentName: stageName(windows, last),
+      nextName: '',
+    };
   }
 
   const index = windows.findIndex((w) => now >= w.startsAt && now < w.endsAt);
   const current = index >= 0 ? windows[index] : last;
-  const currentEndsAt = sessionEndsAt(current, result);
+  // The races of a stage start together, so the stage is racing until the last
+  // of them takes the flag, and what comes next is the stage after it.
+  const currentEndsAt = Math.max(
+    ...windows.filter((w) => w.startsAt === current.startsAt).map((w) => sessionEndsAt(w, result)),
+  );
+  const next = windows.find((w) => w.startsAt > current.startsAt) ?? null;
   return {
     phase: now < currentEndsAt ? 'racing' : 'interval',
     current,
     currentEndsAt,
-    next: windows[index + 1] ?? null,
+    next,
     finished,
+    currentName: stageName(windows, current),
+    nextName: stageName(windows, next),
   };
+}
+
+/** The races that start at the same moment as `w` - its whole stage when the stage runs side by side. */
+export function stageOf(windows: SessionWindow[], w: SessionWindow): SessionWindow[] {
+  return windows.filter((x) => x.startsAt === w.startsAt);
+}
+
+/**
+ * What to call the moment `w` starts at: the stage ("Quarter-final") when its
+ * races run side by side, or the session itself ("Quarter-final 2") when it is
+ * on its own. Session names end in their number within the stage.
+ */
+export function stageName(windows: SessionWindow[], w: SessionWindow | null | undefined): string {
+  if (!w) return '';
+  return stageOf(windows, w).length > 1 ? w.session.name.replace(/\s+\d+$/, '') : w.session.name;
 }
 
 export type DayState = 'upcoming' | 'live' | 'done';
