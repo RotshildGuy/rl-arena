@@ -2230,7 +2230,10 @@ function feedbackTest(): void {
 function dashTest(): void {
   console.log(CHAPTER + 'House style');
   const banned = String.fromCharCode(0x2014);
-  const files = execSync('git ls-files', { encoding: 'utf8' }).split('\n').filter(Boolean);
+  // Audio, images and fonts are bytes, not text: a clip can hold the three
+  // bytes of the character by chance.
+  const binary = /\.(mp3|wav|ogg|png|jpe?g|webp|gif|ico|woff2?|ttf|bin)$/i;
+  const files = execSync('git ls-files', { encoding: 'utf8' }).split('\n').filter((f) => f && !binary.test(f));
   const hits = files.filter((f) => {
     try {
       return readFileSync(f, 'utf8').includes(banned);
