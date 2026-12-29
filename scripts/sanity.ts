@@ -360,6 +360,7 @@ function rotationTest(): void {
     6: ['triangle', 'harbor', 'speedway', 'clover'],
     7: ['ring', 'coast', 'triangle', 'technical'],
     8: ['ring', 'coast', 'technical', 'oval'],
+    9: ['technical', 'ring', 'stadium', 'kidney'],
   };
   for (const [n, want] of Object.entries(PINNED)) {
     const got = seasonRotation(Number(n));
