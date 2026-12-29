@@ -2,6 +2,7 @@ import type { Env, RewardConfig } from '../games/types';
 import { t } from '../../i18n/dict';
 import { getGame } from '../games/registry';
 import { DqnAgent, type DqnHyper } from './dqn';
+import { Exam } from './exam';
 import type { EpisodeOutcome, Learner } from './learner';
 import { TrainingSession } from './session';
 import type { EpisodeStats, TrainerLike } from './trainerTypes';
@@ -17,7 +18,16 @@ export interface LearnerInit {
   envSteps?: number;
   gradSteps?: number;
   episode?: number;
+  /**
+   * The race to examine the model on while it trains (`exam.ts`), so that what
+   * is saved is the best driver it has been rather than the latest. Without it
+   * the latest weights are saved.
+   */
+  exam?: { config: Record<string, unknown>; setup?: string };
 }
+
+/** Exam steps per training step: an exam every few thousand steps, for a few percent of the time. */
+const EXAM_STEPS = 2;
 
 /**
  * Double DQN over one or more seats of a shared environment.
@@ -32,6 +42,7 @@ export class DqnLearner implements Learner {
   readonly seatCount: number;
 
   episode: number;
+  readonly exam: Exam | null;
   /** Exponential moving average, so the loss line is readable. */
   lossEma = 0;
 
@@ -43,6 +54,15 @@ export class DqnLearner implements Learner {
     if (init.weights) this.agent.setWeights(init.weights);
     if (init.envSteps) this.agent.envSteps = init.envSteps;
     if (init.gradSteps) this.agent.gradSteps = init.gradSteps;
+    this.exam = init.exam
+      ? new Exam({
+          gameId: init.gameId,
+          config: init.exam.config,
+          setup: init.exam.setup,
+          sizes: [game.spec.obsSize, ...this.agent.hyper.hidden, game.spec.actions.length],
+          incumbent: init.weights,
+        })
+      : null;
   }
 
   get envSteps(): number {
@@ -80,6 +100,7 @@ export class DqnLearner implements Learner {
       const loss = this.agent.trainStep();
       if (loss !== null) this.lossEma = this.lossEma === 0 ? loss : this.lossEma * 0.99 + loss * 0.01;
     }
+    this.exam?.advance(EXAM_STEPS, () => this.agent.getWeights());
   }
 
   endEpisode(o: EpisodeOutcome): EpisodeStats {
@@ -105,8 +126,9 @@ export class DqnLearner implements Learner {
     return stats;
   }
 
+  /** The best driver this model has been, or the network as it is before the first exam is over. */
   getWeights(): Float32Array {
-    return this.agent.getWeights();
+    return this.exam?.bestWeights ?? this.agent.getWeights();
   }
 
   progressNote(episodeSteps: number): string {
@@ -124,6 +146,8 @@ export interface TrainerInit {
   envSteps?: number;
   gradSteps?: number;
   episode?: number;
+  /** Save the best driver rather than the latest: see `LearnerInit.exam`. */
+  exam?: boolean;
 }
 
 /**
@@ -147,7 +171,11 @@ export class Trainer implements TrainerLike {
       rewards: [init.rewards],
       seed: init.seed,
       makeLearner: (_slot, seats) => {
-        learner = new DqnLearner({ ...init, seatCount: seats.length });
+        learner = new DqnLearner({
+          ...init,
+          seatCount: seats.length,
+          exam: init.exam ? { config: init.config } : undefined,
+        });
         return learner;
       },
     });

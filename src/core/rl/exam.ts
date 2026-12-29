@@ -1,0 +1,140 @@
+import { getGame } from '../games/registry';
+import type { Env } from '../games/types';
+import { MLP } from '../nn/mlp';
+
+export interface ExamInit {
+  gameId: string;
+  /** The training environment's config: the exam is on the same track and distance. */
+  config: Record<string, unknown>;
+  /** The car setup the model drives on. */
+  setup?: string;
+  /** Layer sizes of the network being examined. */
+  sizes: number[];
+  /** Weights a continued model arrives with. They sit the first exam, and stand until something beats them. */
+  incumbent?: Float32Array;
+}
+
+/**
+ * The heats of one exam: a run alone, as in qualifying, and two races in
+ * traffic against copies of itself. The seeds never change, so every version of
+ * the model is asked exactly the same questions.
+ */
+const HEATS: ReadonlyArray<{ cars: number; seed: number }> = [
+  { cars: 1, seed: 101 },
+  { cars: 4, seed: 202 },
+  { cars: 4, seed: 303 },
+];
+
+/** A parked car retires after this many steps - the championship's limit, not training's shorter one. */
+const STUCK_LIMIT = 480;
+
+/**
+ * What a car that never sees the flag is charged, in ms per lap: far more than
+ * any difference in pace between cars that do, so finishing always comes first.
+ */
+const DNF_LAP_MS = 120_000;
+
+/**
+ * Remembers the best driver a model has been.
+ *
+ * DQN does not improve steadily. A model that finishes every race can, a few
+ * thousand updates later, have forgotten one corner and finish none - and
+ * saving whatever the network happened to be when the player pressed the button
+ * meant that training for longer could hand back a worse car. So while a model
+ * trains, copies of it sit an exam in the background: greedy, no exploration,
+ * the race the championship will run. The weights saved are the ones that did best.
+ *
+ * It advances a few steps at a time beside training, so nothing ever pauses.
+ */
+export class Exam {
+  /** Lower is better; Infinity until an exam has been completed. */
+  bestCost = Infinity;
+  /** Exams decided so far, including those stopped early. */
+  taken = 0;
+
+  private best: Float32Array | null;
+  private candidate: Float32Array | null = null;
+  private readonly net: MLP;
+  private readonly envs: Env<unknown>[];
+  private readonly obs: Float32Array;
+  private readonly actions: Int32Array;
+  private readonly laps: number;
+  private heat = 0;
+  private cost = 0;
+
+  constructor(init: ExamInit) {
+    const game = getGame(init.gameId);
+    this.net = new MLP({ sizes: init.sizes });
+    this.obs = new Float32Array(game.spec.obsSize);
+    this.actions = new Int32Array(Math.max(...HEATS.map((h) => h.cars)));
+    this.laps = Math.max(1, Number(init.config.laps ?? 1));
+    this.best = init.incumbent ? Float32Array.from(init.incumbent) : null;
+    this.envs = HEATS.map((h) => {
+      // Rewards play no part in the exam: it is judged the way a race is.
+      const env = game.createEnv({ ...init.config, nCars: h.cars, stuckLimit: STUCK_LIMIT }, {});
+      if (init.setup) for (let i = 0; i < h.cars; i++) env.setAgentSetup?.(i, init.setup);
+      return env;
+    });
+  }
+
+  /** The best weights so far, or null when nothing has been examined yet. */
+  get bestWeights(): Float32Array | null {
+    return this.best;
+  }
+
+  /** Advance by `steps` simulation steps, taking a fresh copy of the model whenever an exam starts. */
+  advance(steps: number, current: () => Float32Array): void {
+    for (let k = 0; k < steps; k++) {
+      if (!this.candidate) this.begin(current);
+      this.step();
+    }
+  }
+
+  private begin(current: () => Float32Array): void {
+    // A continued model is examined as it arrived before anything can replace it.
+    const incumbentFirst = this.best && this.bestCost === Infinity;
+    this.candidate = incumbentFirst ? this.best! : current();
+    this.net.setWeights(this.candidate);
+    this.heat = 0;
+    this.cost = 0;
+    this.envs[0].reset(HEATS[0].seed);
+  }
+
+  private step(): void {
+    const env = this.envs[this.heat];
+    for (let i = 0; i < env.nAgents; i++) {
+      if (env.isAgentDone(i)) continue;
+      this.actions[i] = greedy(this.net.predict(env.observe(i, this.obs)));
+    }
+    if (!env.step(this.actions).allDone) return;
+
+    for (let i = 0; i < env.nAgents; i++) this.cost += this.costOf(env, i);
+    this.heat++;
+    // Costs only add up, so a candidate already behind cannot win: move on to a newer one.
+    const lost = this.cost >= this.bestCost;
+    if (!lost && this.heat < HEATS.length) {
+      this.envs[this.heat].reset(HEATS[this.heat].seed);
+      return;
+    }
+    if (!lost) {
+      this.best = this.candidate;
+      this.bestCost = this.cost;
+    }
+    this.taken++;
+    this.candidate = null;
+  }
+
+  /** Mean lap time for a car that saw the flag; for one that did not, a fine that shrinks with the laps it managed. */
+  private costOf(env: Env<unknown>, i: number): number {
+    const laps = env.score(i);
+    const total = env.raceStats?.(i).totalMs ?? null;
+    if (total !== null && laps > 0) return total / laps;
+    return DNF_LAP_MS * (2 - Math.min(1, laps / this.laps));
+  }
+}
+
+function greedy(q: Float32Array): number {
+  let best = 0;
+  for (let i = 1; i < q.length; i++) if (q[i] > q[best]) best = i;
+  return best;
+}

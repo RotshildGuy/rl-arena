@@ -155,6 +155,7 @@ self.onmessage = (ev: MessageEvent<ToTrainer>) => {
                   envSteps: cfg.envSteps,
                   gradSteps: cfg.gradSteps,
                   episode: cfg.episode,
+                  exam: { config: i.config, setup: cfg.setup },
                 });
           },
         });
