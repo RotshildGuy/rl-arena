@@ -261,41 +261,6 @@ export class MLP implements Net {
     this.setWeights(other.getWeights());
   }
 
-  /**
-   * Hidden units that fire for none of these inputs get fresh incoming weights
-   * and no outgoing ones. A silent ReLU unit has no gradient, so it can never
-   * come back by itself; restarted this way it changes nothing the network says
-   * on these inputs and can learn again. Returns how many there were.
-   */
-  reviveSilent(x: Float32Array, batch: number, rng: Rng): number {
-    this.forwardBatch(x, batch);
-    let revived = 0;
-    for (let l = 1; l < this.nLayers; l++) {
-      const n = this.sizes[l];
-      const nIn = this.sizes[l - 1];
-      const nOut = this.sizes[l + 1];
-      const act = this.a[l];
-      const std = Math.sqrt(2 / nIn);
-      for (let u = 0; u < n; u++) {
-        let silent = true;
-        for (let bi = 0; bi < batch && silent; bi++) if (act[bi * n + u] > 0) silent = false;
-        if (!silent) continue;
-        revived++;
-        for (let i = 0; i < nIn; i++) {
-          const k = u * nIn + i;
-          this.W[l - 1][k] = randn(rng) * std;
-          this.mW[l - 1][k] = this.vW[l - 1][k] = 0;
-        }
-        this.b[l - 1][u] = this.mB[l - 1][u] = this.vB[l - 1][u] = 0;
-        for (let o = 0; o < nOut; o++) {
-          const k = o * n + u;
-          this.W[l][k] = this.mW[l][k] = this.vW[l][k] = 0;
-        }
-      }
-    }
-    return revived;
-  }
-
   resetOptimizer(): void {
     for (const m of [this.mW, this.vW, this.mB, this.vB]) for (const a of m) a.fill(0);
     this.t = 0;

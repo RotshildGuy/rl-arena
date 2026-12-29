@@ -31,6 +31,17 @@ function driver(): Float32Array {
 
 const PARKED = always(4);
 
+describe('learning rate', () => {
+  it('falls as a driver trains, stays there when it is continued, and never rises', () => {
+    const at = (gradSteps: number, hyper = {}) =>
+      new DqnLearner({ gameId: 'racing', hyper: { hidden: [8], bufferSize: 100, ...hyper }, seed: 1, seatCount: 1, gradSteps }).agent.learningRate;
+    expect(at(0)).toBeCloseTo(5e-4);
+    expect(at(100_000)).toBeCloseTo(3e-4);
+    expect(at(5_000_000)).toBeCloseTo(1e-4);
+    expect(at(5_000_000, { lr: 5e-5 })).toBeCloseTo(5e-5);
+  });
+});
+
 describe('Exam', () => {
   const exam = (incumbent?: Float32Array) => new Exam({ gameId: 'racing', config, sizes, incumbent });
 
@@ -77,6 +88,12 @@ describe('Exam', () => {
     expect(e.rescue()).toBeNull();
     e.settle(PARKED);
     expect(Array.from(e.rescue()!)).toEqual(Array.from(driver()));
+    expect(e.rescue()).toBeNull();
+  });
+
+  it('never goes back to a driver that could not finish itself', () => {
+    const e = exam();
+    for (let i = 0; i < 6; i++) e.settle(PARKED);
     expect(e.rescue()).toBeNull();
   });
 

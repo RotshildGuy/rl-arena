@@ -64,9 +64,9 @@ export class Exam {
    */
   private proven: boolean;
   private dnfs = 0;
-  /** Cars the best driver failed to bring home in its own exam. */
-  private bestDnfs = Infinity;
-  /** Exams in a row that left more cars out on the track than the best driver did. */
+  /** Whether the best driver brought every car home in its own exam. */
+  private bestFinished = false;
+  /** Exams in a row in which a car never saw the flag. */
   private failures = 0;
   private best: Float32Array | null;
   private candidate: Float32Array | null = null;
@@ -123,10 +123,12 @@ export class Exam {
 
   /**
    * The weights to go back to when the driver has got stuck, or null when it has
-   * not. Asking resets the count, so a restored driver gets a fresh chance.
+   * not. Only a driver that finished its whole exam is worth going back to: on
+   * a circuit it has not learned yet, the best so far is no better place to be.
+   * Asking resets the count, so a restored driver gets a fresh chance.
    */
   rescue(): Float32Array | null {
-    if (this.failures < STUCK_EXAMS || !this.best) return null;
+    if (this.failures < STUCK_EXAMS || !this.best || !this.bestFinished) return null;
     this.failures = 0;
     this.candidate = null;
     return this.best;
@@ -185,9 +187,9 @@ export class Exam {
       this.proven = this.dnfs === 0 || this.candidate === this.best;
       this.best = this.candidate;
       this.bestCost = this.cost;
-      this.bestDnfs = this.dnfs;
+      this.bestFinished = this.dnfs === 0;
     }
-    this.failures = lost && this.dnfs > this.bestDnfs ? this.failures + 1 : 0;
+    this.failures = lost && this.dnfs > 0 ? this.failures + 1 : 0;
     this.taken++;
     this.candidate = null;
   }
