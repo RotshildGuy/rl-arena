@@ -15,14 +15,16 @@ export interface ExamInit {
 }
 
 /**
- * The heats of one exam: a run alone, as in qualifying, and two races in
- * traffic against copies of itself. The seeds never change, so every version of
+ * The heats of one exam: a run alone, as in qualifying, and three races in
+ * traffic against copies of itself - with two, a quick but fragile driver could
+ * get through on luck. The seeds never change, so every version of
  * the model is asked exactly the same questions.
  */
 const HEATS: ReadonlyArray<{ cars: number; seed: number }> = [
   { cars: 1, seed: 101 },
   { cars: 4, seed: 202 },
   { cars: 4, seed: 303 },
+  { cars: 4, seed: 404 },
 ];
 
 /** A parked car retires after this many steps - the championship's limit, not training's shorter one. */
@@ -90,10 +92,31 @@ export class Exam {
     }
   }
 
+  /**
+   * Examine the model as it is right now, start to finish, and say what to save.
+   * Early in training the model improves faster than the background exams come
+   * round, and without this a short run would save a driver several minutes old.
+   */
+  settle(current: Float32Array): Float32Array {
+    // A continued model that has not been examined yet goes first: it is the bar.
+    if (this.best && this.bestCost === Infinity) this.examine(this.best);
+    this.examine(current);
+    return this.best ?? current;
+  }
+
+  private examine(weights: Float32Array): void {
+    this.start(weights);
+    while (this.candidate) this.step();
+  }
+
   private begin(current: () => Float32Array): void {
     // A continued model is examined as it arrived before anything can replace it.
     const incumbentFirst = this.best && this.bestCost === Infinity;
-    this.candidate = incumbentFirst ? this.best! : current();
+    this.start(incumbentFirst ? this.best! : current());
+  }
+
+  private start(weights: Float32Array): void {
+    this.candidate = weights;
     this.net.setWeights(this.candidate);
     this.heat = 0;
     this.cost = 0;

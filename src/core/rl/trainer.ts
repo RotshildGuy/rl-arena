@@ -27,7 +27,7 @@ export interface LearnerInit {
 }
 
 /** Exam steps per training step: an exam every few thousand steps, for a few percent of the time. */
-const EXAM_STEPS = 2;
+const EXAM_STEPS = 3;
 
 /**
  * Double DQN over one or more seats of a shared environment.
@@ -129,6 +129,10 @@ export class DqnLearner implements Learner {
   /** The best driver this model has been, or the network as it is before the first exam is over. */
   getWeights(): Float32Array {
     return this.exam?.bestWeights ?? this.agent.getWeights();
+  }
+
+  weightsToSave(): Float32Array {
+    return this.exam ? this.exam.settle(this.agent.getWeights()) : this.agent.getWeights();
   }
 
   progressNote(episodeSteps: number): string {

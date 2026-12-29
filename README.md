@@ -76,6 +76,8 @@ scripts/       sanity suite, benchmarks, house-driver training, tooling
 
 Since season 3 the genetic algorithm races every genome twice per generation and ranks it on the mean, carries the elites over with their race history, mutates in proportion to each layer's natural spread, saves the leader on the mean rather than the single best race ever seen, and judges each heat on its first 2,400 steps (about five laps) instead of the full ten, for about twice the generations in the same time. Over four minutes of training on one circuit it now lands within about 5% of DQN's lap times; before, its models were 40% slower or did not finish. A saved GA model keeps only its network shape when it continues training; everything else comes from the current defaults.
 
+DQN does not improve steadily: a driver that finishes every race can forget a corner a few thousand updates later. So while a DQN model trains, copies of it sit an exam in the background (`src/core/rl/exam.ts`): one run alone and three races in traffic, greedy, on the same track, distance and car setup. Finishing counts first and pace second, and the weights saved are the best ones so far, checked against the current ones at the moment of saving. A continued model is examined as it arrived, so more training on the same track never replaces it with one that did worse in the exam. This costs about 5% of training speed.
+
 Default network: `24 -> 64 -> 64 -> 9`, about 34 KB as base64. The gradient step dominates training time (`scripts/bench.ts`), which is why the defaults stay small.
 
 ## Championship rules in brief

@@ -194,7 +194,7 @@ self.onmessage = (ev: MessageEvent<ToTrainer>) => {
           type: 'weights',
           tag: msg.tag,
           slots: session.learners.map((l) => ({
-            weightsB64: encodeWeights(l.getWeights()),
+            weightsB64: encodeWeights(l.weightsToSave?.() ?? l.getWeights()),
             envSteps: l.envSteps,
             gradSteps: l.gradSteps,
             episode: l.episode,

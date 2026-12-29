@@ -63,6 +63,11 @@ export interface Learner {
   endEpisode(outcome: EpisodeOutcome): EpisodeStats | null;
   /** The weights worth saving - for the GA, the best genome so far. */
   getWeights(): Float32Array;
+  /**
+   * The same, for a save about to happen: may take a moment to check the latest
+   * weights against the best ones first. `getWeights` when absent.
+   */
+  weightsToSave?(): Float32Array;
   /** Short "where are we" line; a GA generation spans many episodes. */
   progressNote(episodeSteps: number): string;
 }
