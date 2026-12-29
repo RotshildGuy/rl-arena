@@ -7,12 +7,14 @@ export interface DqnHyper {
   hidden: number[];
   lr: number;
   /**
-   * Where the learning rate ends up, falling linearly over the first
-   * `lrDecaySteps` gradient steps. A driver continued for session after session
+   * Where the learning rate ends up. It holds at `lr` for the first
+   * `lrHoldSteps` gradient steps, so a new driver learns as fast as ever, and
+   * then falls linearly over the next `lrDecaySteps`. A driver continued for session after session
    * at the full rate kept being knocked off what it knew, and could end up
    * parked on the grid; a slower one refines it instead.
    */
   lrEnd: number;
+  lrHoldSteps: number;
   lrDecaySteps: number;
   gamma: number;
   batchSize: number;
@@ -34,7 +36,8 @@ export const DEFAULT_HYPER: DqnHyper = {
   hidden: [64, 64],
   lr: 5e-4,
   lrEnd: 1e-4,
-  lrDecaySteps: 200_000,
+  lrHoldSteps: 100_000,
+  lrDecaySteps: 100_000,
   gamma: 0.99,
   batchSize: 32,
   bufferSize: 100_000,
@@ -92,10 +95,10 @@ export class DqnAgent {
   }
 
   get learningRate(): number {
-    const { lr, lrEnd, lrDecaySteps } = this.hyper;
+    const { lr, lrEnd, lrHoldSteps, lrDecaySteps } = this.hyper;
     // A rate set below the end value on purpose stays where it was put.
     if (lrEnd >= lr) return lr;
-    return lr + (lrEnd - lr) * Math.min(1, this.gradSteps / Math.max(1, lrDecaySteps));
+    return lr + (lrEnd - lr) * Math.min(1, Math.max(0, this.gradSteps - lrHoldSteps) / Math.max(1, lrDecaySteps));
   }
 
   /** Epsilon-greedy action. Pass greedy=true for evaluation and for race mode. */

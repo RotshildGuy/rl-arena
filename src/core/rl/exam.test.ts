@@ -36,9 +36,10 @@ describe('learning rate', () => {
     const at = (gradSteps: number, hyper = {}) =>
       new DqnLearner({ gameId: 'racing', hyper: { hidden: [8], bufferSize: 100, ...hyper }, seed: 1, seatCount: 1, gradSteps }).agent.learningRate;
     expect(at(0)).toBeCloseTo(5e-4);
-    expect(at(100_000)).toBeCloseTo(3e-4);
-    expect(at(5_000_000)).toBeCloseTo(1e-4);
-    expect(at(5_000_000, { lr: 5e-5 })).toBeCloseTo(5e-5);
+    expect(at(100_000)).toBeCloseTo(5e-4, 8);
+    expect(at(150_000)).toBeCloseTo(3e-4, 8);
+    expect(at(5_000_000)).toBeCloseTo(1e-4, 8);
+    expect(at(5_000_000, { lr: 5e-5 })).toBeCloseTo(5e-5, 8);
   });
 });
 

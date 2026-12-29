@@ -27,7 +27,7 @@ export interface LearnerInit {
 }
 
 /** Exam steps per training step: an exam every few thousand steps, for a few percent of the time. */
-const EXAM_STEPS = 3;
+const EXAM_STEPS = 4;
 
 /**
  * Double DQN over one or more seats of a shared environment.

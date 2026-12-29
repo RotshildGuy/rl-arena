@@ -15,12 +15,18 @@ export interface ExamInit {
 }
 
 /**
- * The heats of one exam: a run alone, as in qualifying, and three races in
- * traffic against copies of itself - with two, a quick but fragile driver could
- * get through on luck. The seeds never change, so every version of
- * the model is asked exactly the same questions.
+ * The heats of one exam: four short runs alone, as in qualifying, then the full
+ * distance alone and three times in traffic against copies of itself. Each has
+ * its own small differences on the grid: a driver can be quick from one start
+ * and never pull away from another. The seeds never change, so every version of
+ * the model is asked exactly the same questions. The short ones come first,
+ * because they are the quickest way to find out that a driver is stuck.
  */
-const HEATS: ReadonlyArray<{ cars: number; seed: number }> = [
+const HEATS: ReadonlyArray<{ cars: number; seed: number; laps?: number }> = [
+  { cars: 1, seed: 501, laps: 3 },
+  { cars: 1, seed: 502, laps: 3 },
+  { cars: 1, seed: 503, laps: 3 },
+  { cars: 1, seed: 504, laps: 3 },
   { cars: 1, seed: 101 },
   { cars: 4, seed: 202 },
   { cars: 4, seed: 303 },
@@ -88,10 +94,14 @@ export class Exam {
     this.proven = this.best !== null;
     this.envs = HEATS.map((h) => {
       // Rewards play no part in the exam: it is judged the way a race is.
-      const env = game.createEnv({ ...init.config, nCars: h.cars, stuckLimit: STUCK_LIMIT }, {});
+      const env = game.createEnv({ ...init.config, nCars: h.cars, laps: this.lapsOf(h), stuckLimit: STUCK_LIMIT }, {});
       if (init.setup) for (let i = 0; i < h.cars; i++) env.setAgentSetup?.(i, init.setup);
       return env;
     });
+  }
+
+  private lapsOf(h: { laps?: number }): number {
+    return Math.min(this.laps, h.laps ?? Infinity);
   }
 
   /** The best weights so far, or null when nothing has been examined yet. */
@@ -200,7 +210,7 @@ export class Exam {
     const total = env.raceStats?.(i).totalMs ?? null;
     if (total !== null && laps > 0) return total / laps;
     this.dnfs++;
-    return DNF_LAP_MS * (2 - Math.min(1, laps / this.laps));
+    return DNF_LAP_MS * (2 - Math.min(1, laps / this.lapsOf(HEATS[this.heat])));
   }
 }
 
