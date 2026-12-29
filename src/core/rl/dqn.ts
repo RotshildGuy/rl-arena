@@ -6,6 +6,9 @@ import { ReplayBuffer, type Batch } from './replayBuffer';
 export interface DqnHyper {
   hidden: number[];
   lr: number;
+  /** Where the learning rate ends up, falling linearly over the first `lrDecaySteps` gradient steps. */
+  lrEnd: number;
+  lrDecaySteps: number;
   gamma: number;
   batchSize: number;
   bufferSize: number;
@@ -31,6 +34,8 @@ export interface DqnHyper {
 export const DEFAULT_HYPER: DqnHyper = {
   hidden: [64, 64],
   lr: 5e-4,
+  lrEnd: 5e-4,
+  lrDecaySteps: 200_000,
   gamma: 0.99,
   batchSize: 32,
   bufferSize: 100_000,
@@ -88,6 +93,13 @@ export class DqnAgent {
     const { epsStart, epsEnd, epsDecaySteps } = this.hyper;
     const t = Math.min(1, this.envSteps / Math.max(1, epsDecaySteps));
     return epsStart + (epsEnd - epsStart) * t;
+  }
+
+  get learningRate(): number {
+    const { lr, lrEnd, lrDecaySteps } = this.hyper;
+    // A rate set below the end value on purpose stays where it was put.
+    if (lrEnd >= lr) return lr;
+    return lr + (lrEnd - lr) * Math.min(1, this.gradSteps / Math.max(1, lrDecaySteps));
   }
 
   /** Epsilon-greedy action. Pass greedy=true for evaluation and for race mode. */
@@ -173,6 +185,7 @@ export class DqnAgent {
     }
 
     this.online.backwardBatch(this.dOut, batchSize);
+    this.online.setLearningRate(this.learningRate);
     this.online.step();
     this.gradSteps++;
     if (this.hyper.reviveEvery > 0 && this.gradSteps % this.hyper.reviveEvery === 0) this.revive();
