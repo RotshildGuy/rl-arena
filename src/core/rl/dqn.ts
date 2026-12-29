@@ -20,6 +20,12 @@ export interface DqnHyper {
   trainEvery: number;
   doubleDqn: boolean;
   huberDelta: number;
+  /** Advantage learning: how far the gap between the best action and the rest is widened. 0 for plain DQN. */
+  actionGap: number;
+  /** Adam's epsilon. */
+  adamEps: number;
+  /** Give hidden units that have gone silent a fresh start every N gradient steps. 0 disables. */
+  reviveEvery: number;
 }
 
 export const DEFAULT_HYPER: DqnHyper = {
@@ -36,6 +42,9 @@ export const DEFAULT_HYPER: DqnHyper = {
   trainEvery: 1,
   doubleDqn: true,
   huberDelta: 1.0,
+  actionGap: 0,
+  adamEps: 1e-8,
+  reviveEvery: 0,
 };
 
 /** Double DQN with a replay buffer, a target network and Huber loss. */
@@ -44,7 +53,7 @@ export class DqnAgent {
   readonly nActions: number;
   readonly hyper: DqnHyper;
 
-  readonly online: Net;
+  readonly online: MLP;
   readonly target: Net;
   readonly buffer: ReplayBuffer;
 
@@ -64,7 +73,7 @@ export class DqnAgent {
     this.nActions = nActions;
     this.hyper = { ...DEFAULT_HYPER, ...hyper };
     const sizes = [obsSize, ...this.hyper.hidden, nActions];
-    this.online = new MLP({ sizes, lr: this.hyper.lr, seed });
+    this.online = new MLP({ sizes, lr: this.hyper.lr, eps: this.hyper.adamEps, seed });
     this.target = new MLP({ sizes, lr: this.hyper.lr, seed });
     this.target.copyFrom(this.online);
     this.buffer = new ReplayBuffer(this.hyper.bufferSize, obsSize);
@@ -112,7 +121,7 @@ export class DqnAgent {
   /** One gradient step. Returns the mean Huber loss, or null if still warming up. */
   trainStep(): number | null {
     if (!this.canTrain) return null;
-    const { batchSize, gamma, doubleDqn, huberDelta } = this.hyper;
+    const { batchSize, gamma, doubleDqn, huberDelta, actionGap } = this.hyper;
     const nA = this.nActions;
     const b = this.batch;
     this.buffer.sample(b, this.rng);
@@ -148,8 +157,13 @@ export class DqnAgent {
           bootstrap = bestV;
         }
       }
-      const targetQ = b.rewards[i] + gamma * bootstrap;
       const a = b.actions[i];
+      let targetQ = b.rewards[i] + gamma * bootstrap;
+      if (actionGap > 0) {
+        let v = qCur[off];
+        for (let k = 1; k < nA; k++) if (qCur[off + k] > v) v = qCur[off + k];
+        targetQ -= actionGap * (v - qCur[off + a]);
+      }
       const err = qCur[off + a] - targetQ;
       const absErr = Math.abs(err);
       lossSum += absErr <= huberDelta ? 0.5 * err * err : huberDelta * (absErr - 0.5 * huberDelta);
@@ -161,9 +175,16 @@ export class DqnAgent {
     this.online.backwardBatch(this.dOut, batchSize);
     this.online.step();
     this.gradSteps++;
+    if (this.hyper.reviveEvery > 0 && this.gradSteps % this.hyper.reviveEvery === 0) this.revive();
     if (this.gradSteps % this.hyper.targetSync === 0) this.target.copyFrom(this.online);
 
     return lossSum / batchSize;
+  }
+
+  private revive(): void {
+    const sample = this.buffer.makeBatch(1024);
+    this.buffer.sample(sample, this.rng);
+    if (this.online.reviveSilent(sample.obs, sample.size, this.rng) > 0) this.target.copyFrom(this.online);
   }
 
   getWeights(): Float32Array {
