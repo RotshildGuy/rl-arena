@@ -58,7 +58,8 @@ export type ToTrainer =
   | { type: 'pause' }
   | { type: 'setSpeed'; speed: SpeedMode }
   | { type: 'setRewards'; slot: number; rewards: RewardConfig }
-  | { type: 'requestWeights'; tag: string }
+  /** `quick`: answer at once, without examining the latest weights first. */
+  | { type: 'requestWeights'; tag: string; quick?: boolean }
   | { type: 'dispose' };
 
 export type FromTrainer =

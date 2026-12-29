@@ -126,13 +126,15 @@ export class DqnLearner implements Learner {
     return stats;
   }
 
-  /** The best driver this model has been, or the network as it is before the first exam is over. */
+  /** The best driver this model has been, or the network as it is until one has been proven. */
   getWeights(): Float32Array {
-    return this.exam?.bestWeights ?? this.agent.getWeights();
+    const latest = this.agent.getWeights();
+    return this.exam?.pick(latest) ?? latest;
   }
 
-  weightsToSave(): Float32Array {
-    return this.exam ? this.exam.settle(this.agent.getWeights()) : this.agent.getWeights();
+  weightsToSave(budgetMs?: number): Float32Array {
+    const latest = this.agent.getWeights();
+    return this.exam ? this.exam.settle(latest, budgetMs) : latest;
   }
 
   progressNote(episodeSteps: number): string {

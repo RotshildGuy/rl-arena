@@ -55,6 +55,16 @@ describe('Exam', () => {
     expect(Array.from(exam(PARKED).settle(driver()))).toEqual(Array.from(driver()));
   });
 
+  it('out of time, or in a hurry, keeps a proven driver and drops an unproven one', () => {
+    const good = exam();
+    good.settle(driver());
+    expect(Array.from(good.settle(PARKED, 0))).toEqual(Array.from(driver()));
+    const poor = exam();
+    poor.settle(PARKED);
+    expect(Array.from(poor.pick(driver()))).toEqual(Array.from(driver()));
+    expect(Array.from(exam(driver()).settle(PARKED, 0))).toEqual(Array.from(driver()));
+  });
+
   it('gives the same verdict in the background and at once', () => {
     const a = exam();
     const b = exam();

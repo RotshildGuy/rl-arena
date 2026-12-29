@@ -54,6 +54,13 @@ export class Exam {
   /** Exams decided so far, including those stopped early. */
   taken = 0;
 
+  /**
+   * Whether the best is worth keeping unseen over the latest weights: every car
+   * it drove saw the flag, or it is the model the player came in with. A best
+   * that still fails to finish is an early, half-trained copy.
+   */
+  private proven: boolean;
+  private dnfs = 0;
   private best: Float32Array | null;
   private candidate: Float32Array | null = null;
   private readonly net: MLP;
@@ -71,6 +78,7 @@ export class Exam {
     this.actions = new Int32Array(Math.max(...HEATS.map((h) => h.cars)));
     this.laps = Math.max(1, Number(init.config.laps ?? 1));
     this.best = init.incumbent ? Float32Array.from(init.incumbent) : null;
+    this.proven = this.best !== null;
     this.envs = HEATS.map((h) => {
       // Rewards play no part in the exam: it is judged the way a race is.
       const env = game.createEnv({ ...init.config, nCars: h.cars, stuckLimit: STUCK_LIMIT }, {});
@@ -96,17 +104,32 @@ export class Exam {
    * Examine the model as it is right now, start to finish, and say what to save.
    * Early in training the model improves faster than the background exams come
    * round, and without this a short run would save a driver several minutes old.
+   * Past `budgetMs` it gives up and answers from the exams already done.
    */
-  settle(current: Float32Array): Float32Array {
+  settle(current: Float32Array, budgetMs = Infinity): Float32Array {
+    const deadline = performance.now() + budgetMs;
     // A continued model that has not been examined yet goes first: it is the bar.
-    if (this.best && this.bestCost === Infinity) this.examine(this.best);
-    this.examine(current);
+    if (this.best && this.bestCost === Infinity && !this.examine(this.best, deadline)) return this.best;
+    if (!this.examine(current, deadline)) return this.pick(current);
     return this.best ?? current;
   }
 
-  private examine(weights: Float32Array): void {
+  /** What to save without examining anything now: the best if it is proven, the latest otherwise. */
+  pick(current: Float32Array): Float32Array {
+    return this.best && this.proven ? this.best : current;
+  }
+
+  /** False when time ran out; the unfinished exam is dropped. */
+  private examine(weights: Float32Array, deadline: number): boolean {
     this.start(weights);
-    while (this.candidate) this.step();
+    for (let n = 0; this.candidate; n++) {
+      if (n % 64 === 0 && performance.now() >= deadline) {
+        this.candidate = null;
+        return false;
+      }
+      this.step();
+    }
+    return true;
   }
 
   private begin(current: () => Float32Array): void {
@@ -120,6 +143,7 @@ export class Exam {
     this.net.setWeights(this.candidate);
     this.heat = 0;
     this.cost = 0;
+    this.dnfs = 0;
     this.envs[0].reset(HEATS[0].seed);
   }
 
@@ -140,6 +164,7 @@ export class Exam {
       return;
     }
     if (!lost) {
+      this.proven = this.dnfs === 0 || this.candidate === this.best;
       this.best = this.candidate;
       this.bestCost = this.cost;
     }
@@ -152,6 +177,7 @@ export class Exam {
     const laps = env.score(i);
     const total = env.raceStats?.(i).totalMs ?? null;
     if (total !== null && laps > 0) return total / laps;
+    this.dnfs++;
     return DNF_LAP_MS * (2 - Math.min(1, laps / this.laps));
   }
 }

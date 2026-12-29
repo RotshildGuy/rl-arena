@@ -65,9 +65,9 @@ export interface Learner {
   getWeights(): Float32Array;
   /**
    * The same, for a save about to happen: may take a moment to check the latest
-   * weights against the best ones first. `getWeights` when absent.
+   * weights against the best ones first, up to `budgetMs`. `getWeights` when absent.
    */
-  weightsToSave?(): Float32Array;
+  weightsToSave?(budgetMs?: number): Float32Array;
   /** Short "where are we" line; a GA generation spans many episodes. */
   progressNote(episodeSteps: number): string;
 }
