@@ -65,6 +65,30 @@ describe('Exam', () => {
     expect(Array.from(exam(driver()).settle(PARKED, 0))).toEqual(Array.from(driver()));
   });
 
+  it('calls for a rescue after three failed exams in a row, not before, and once', () => {
+    const e = exam();
+    e.settle(driver());
+    e.settle(PARKED);
+    e.settle(PARKED);
+    expect(e.rescue()).toBeNull();
+    e.settle(driver());
+    e.settle(PARKED);
+    e.settle(PARKED);
+    expect(e.rescue()).toBeNull();
+    e.settle(PARKED);
+    expect(Array.from(e.rescue()!)).toEqual(Array.from(driver()));
+    expect(e.rescue()).toBeNull();
+  });
+
+  it('a stuck DQN learner goes back to its best driver and trains on from it', () => {
+    const l = new DqnLearner({ gameId: 'racing', hyper: { hidden: [8], bufferSize: 100 }, seed: 1, seatCount: 1, weights: driver(), exam: { config } });
+    l.weightsToSave();
+    l.agent.setWeights(PARKED);
+    for (let i = 0; i < 20_000 && l.rescues === 0; i++) l.afterStep();
+    expect(l.rescues).toBe(1);
+    expect(Array.from(l.agent.getWeights())).toEqual(Array.from(driver()));
+  });
+
   it('gives the same verdict in the background and at once', () => {
     const a = exam();
     const b = exam();

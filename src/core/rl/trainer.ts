@@ -43,6 +43,8 @@ export class DqnLearner implements Learner {
 
   episode: number;
   readonly exam: Exam | null;
+  /** Times training went back to the best driver because the current one was stuck. */
+  rescues = 0;
   /** Exponential moving average, so the loss line is readable. */
   lossEma = 0;
 
@@ -100,7 +102,15 @@ export class DqnLearner implements Learner {
       const loss = this.agent.trainStep();
       if (loss !== null) this.lossEma = this.lossEma === 0 ? loss : this.lossEma * 0.99 + loss * 0.01;
     }
-    this.exam?.advance(EXAM_STEPS, () => this.agent.getWeights());
+    if (!this.exam) return;
+    this.exam.advance(EXAM_STEPS, () => this.agent.getWeights());
+    // A driver that stops moving feeds itself nothing but standing still, and
+    // more training only digs it in. Go on from the best one instead.
+    const back = this.exam.rescue();
+    if (back) {
+      this.agent.restore(back);
+      this.rescues++;
+    }
   }
 
   endEpisode(o: EpisodeOutcome): EpisodeStats {

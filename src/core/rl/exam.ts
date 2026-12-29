@@ -36,6 +36,9 @@ const STUCK_LIMIT = 480;
  */
 const DNF_LAP_MS = 120_000;
 
+/** Failed exams in a row before a driver counts as stuck. One or two are the ordinary ups and downs of learning. */
+const STUCK_EXAMS = 3;
+
 /**
  * Remembers the best driver a model has been.
  *
@@ -61,6 +64,10 @@ export class Exam {
    */
   private proven: boolean;
   private dnfs = 0;
+  /** Cars the best driver failed to bring home in its own exam. */
+  private bestDnfs = Infinity;
+  /** Exams in a row that left more cars out on the track than the best driver did. */
+  private failures = 0;
   private best: Float32Array | null;
   private candidate: Float32Array | null = null;
   private readonly net: MLP;
@@ -112,6 +119,17 @@ export class Exam {
     if (this.best && this.bestCost === Infinity && !this.examine(this.best, deadline)) return this.best;
     if (!this.examine(current, deadline)) return this.pick(current);
     return this.best ?? current;
+  }
+
+  /**
+   * The weights to go back to when the driver has got stuck, or null when it has
+   * not. Asking resets the count, so a restored driver gets a fresh chance.
+   */
+  rescue(): Float32Array | null {
+    if (this.failures < STUCK_EXAMS || !this.best) return null;
+    this.failures = 0;
+    this.candidate = null;
+    return this.best;
   }
 
   /** What to save without examining anything now: the best if it is proven, the latest otherwise. */
@@ -167,7 +185,9 @@ export class Exam {
       this.proven = this.dnfs === 0 || this.candidate === this.best;
       this.best = this.candidate;
       this.bestCost = this.cost;
+      this.bestDnfs = this.dnfs;
     }
+    this.failures = lost && this.dnfs > this.bestDnfs ? this.failures + 1 : 0;
     this.taken++;
     this.candidate = null;
   }

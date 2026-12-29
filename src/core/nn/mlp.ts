@@ -296,6 +296,11 @@ export class MLP implements Net {
     return revived;
   }
 
+  resetOptimizer(): void {
+    for (const m of [this.mW, this.vW, this.mB, this.vB]) for (const a of m) a.fill(0);
+    this.t = 0;
+  }
+
   setLearningRate(lr: number): void {
     this.lr = lr;
   }

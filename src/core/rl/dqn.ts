@@ -204,6 +204,12 @@ export class DqnAgent {
     return this.online.getWeights();
   }
 
+  /** Go back to earlier weights mid-training: the optimiser's momentum belonged to the ones left behind. */
+  restore(w: Float32Array): void {
+    this.setWeights(w);
+    this.online.resetOptimizer();
+  }
+
   setWeights(w: Float32Array): void {
     this.online.setWeights(w);
     this.target.copyFrom(this.online);
