@@ -9,6 +9,8 @@ import { setLang } from '../i18n/lang';
 
 /** Wall-clock budget per tick. Keeps the worker responsive to control messages. */
 const TICK_BUDGET_MS = 25;
+/** Most a save may spend examining the latest weights, all models together. Well under the page's 10 s timeout. */
+const SAVE_EXAM_MS = 4000;
 const SNAPSHOT_INTERVAL_MS = 33;
 const LIVE_STATS_INTERVAL_MS = 400;
 
@@ -155,6 +157,7 @@ self.onmessage = (ev: MessageEvent<ToTrainer>) => {
                   envSteps: cfg.envSteps,
                   gradSteps: cfg.gradSteps,
                   episode: cfg.episode,
+                  exam: { config: i.config, setup: cfg.setup },
                 });
           },
         });
@@ -189,11 +192,12 @@ self.onmessage = (ev: MessageEvent<ToTrainer>) => {
         break;
       case 'requestWeights': {
         if (!session) return;
+        const budget = SAVE_EXAM_MS / session.learners.length;
         post({
           type: 'weights',
           tag: msg.tag,
           slots: session.learners.map((l) => ({
-            weightsB64: encodeWeights(l.getWeights()),
+            weightsB64: encodeWeights((msg.quick ? undefined : l.weightsToSave?.(budget)) ?? l.getWeights()),
             envSteps: l.envSteps,
             gradSteps: l.gradSteps,
             episode: l.episode,

@@ -200,7 +200,8 @@ export function TrainDashboard() {
     savingRef.current = true;
     setSaving(true);
     try {
-      const payload = await trainer.requestWeights();
+      // A hidden page may be killed any moment, so that save does not stop to examine anything.
+      const payload = await trainer.requestWeights(mode === 'quiet');
       const saved: string[] = [];
       for (let i = 0; i < models.length; i++) {
         const slot = models[i];

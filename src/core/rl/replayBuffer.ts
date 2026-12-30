@@ -5,7 +5,8 @@ export interface Batch {
   nextObs: Float32Array;
   actions: Int32Array;
   rewards: Float32Array;
-  dones: Uint8Array;
+  /** What the value of `nextObs` counts for: 0 when the episode ended there. */
+  discounts: Float32Array;
   size: number;
 }
 
@@ -22,7 +23,7 @@ export class ReplayBuffer {
   private readonly nextObs: Float32Array;
   private readonly actions: Int32Array;
   private readonly rewards: Float32Array;
-  private readonly dones: Uint8Array;
+  private readonly discounts: Float32Array;
 
   private head = 0;
   private count = 0;
@@ -34,20 +35,20 @@ export class ReplayBuffer {
     this.nextObs = new Float32Array(capacity * obsSize);
     this.actions = new Int32Array(capacity);
     this.rewards = new Float32Array(capacity);
-    this.dones = new Uint8Array(capacity);
+    this.discounts = new Float32Array(capacity);
   }
 
   get size(): number {
     return this.count;
   }
 
-  push(obs: Float32Array, action: number, reward: number, nextObs: Float32Array, done: boolean): void {
+  push(obs: Float32Array, action: number, reward: number, nextObs: Float32Array, discount: number): void {
     const off = this.head * this.obsSize;
     this.obs.set(obs, off);
     this.nextObs.set(nextObs, off);
     this.actions[this.head] = action;
     this.rewards[this.head] = reward;
-    this.dones[this.head] = done ? 1 : 0;
+    this.discounts[this.head] = discount;
     this.head = (this.head + 1) % this.capacity;
     if (this.count < this.capacity) this.count++;
   }
@@ -59,7 +60,7 @@ export class ReplayBuffer {
       nextObs: new Float32Array(size * this.obsSize),
       actions: new Int32Array(size),
       rewards: new Float32Array(size),
-      dones: new Uint8Array(size),
+      discounts: new Float32Array(size),
       size,
     };
   }
@@ -73,7 +74,7 @@ export class ReplayBuffer {
       batch.nextObs.set(this.nextObs.subarray(j * n, j * n + n), i * n);
       batch.actions[i] = this.actions[j];
       batch.rewards[i] = this.rewards[j];
-      batch.dones[i] = this.dones[j];
+      batch.discounts[i] = this.discounts[j];
     }
   }
 

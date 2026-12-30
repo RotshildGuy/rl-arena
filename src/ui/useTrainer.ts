@@ -165,11 +165,11 @@ export function useTrainer() {
   );
 
   const requestWeights = useCallback(
-    () =>
+    (quick = false) =>
       new Promise<SlotWeights[]>((resolve, reject) => {
         const tag = `w${tagSeq.current++}`;
         pending.current.set(tag, resolve);
-        send({ type: 'requestWeights', tag });
+        send({ type: 'requestWeights', tag, quick });
         setTimeout(() => {
           if (pending.current.delete(tag)) reject(new Error(t().misc.weightsTimeout));
         }, 10_000);
