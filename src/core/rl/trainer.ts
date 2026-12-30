@@ -29,6 +29,16 @@ export interface LearnerInit {
 /** Exam steps per training step: an exam every few thousand steps, for a few percent of the time. */
 const EXAM_STEPS = 4;
 
+/** A step taken a moment ago, still collecting the rewards that followed it (`DqnHyper.nStep`). */
+interface Pending {
+  obs: Float32Array;
+  action: number;
+  /** Discounted rewards so far, and what the state after them counts for. */
+  reward: number;
+  discount: number;
+  next: Float32Array;
+}
+
 /**
  * Double DQN over one or more seats of a shared environment.
  *
@@ -45,6 +55,9 @@ export class DqnLearner implements Learner {
   readonly exam: Exam | null;
   /** Times training went back to the best driver because the current one was stuck. */
   rescues = 0;
+  /** Per seat, the last few steps that are still collecting rewards, oldest first. */
+  private readonly pending: Pending[][];
+
   /** Exponential moving average, so the loss line is readable. */
   lossEma = 0;
 
@@ -53,6 +66,7 @@ export class DqnLearner implements Learner {
     this.seatCount = init.seatCount;
     this.episode = init.episode ?? 0;
     this.agent = new DqnAgent(game.spec.obsSize, game.spec.actions.length, init.hyper, init.seed);
+    this.pending = Array.from({ length: init.seatCount }, () => []);
     if (init.weights) this.agent.setWeights(init.weights);
     if (init.envSteps) this.agent.envSteps = init.envSteps;
     if (init.gradSteps) this.agent.gradSteps = init.gradSteps;
@@ -86,14 +100,33 @@ export class DqnLearner implements Learner {
   }
 
   observe(
-    _slot: number,
+    slot: number,
     obs: Float32Array,
     action: number,
     reward: number,
     nextObs: Float32Array,
     done: boolean,
   ): void {
-    this.agent.remember(obs, action, reward, nextObs, done);
+    const { gamma, nStep } = this.agent.hyper;
+    const queue = this.pending[slot];
+    queue.push({ obs: Float32Array.from(obs), action, reward: 0, discount: 1, next: nextObs });
+    for (const p of queue) {
+      p.reward += p.discount * reward;
+      p.discount *= gamma;
+      p.next = nextObs;
+    }
+    if (done) this.flush(slot, true);
+    else if (queue.length >= nStep) this.store(queue.shift()!);
+  }
+
+  private store(p: Pending, ended = false): void {
+    this.agent.remember(p.obs, p.action, p.reward, p.next, ended, p.discount);
+  }
+
+  /** The episode is over for this seat: the steps still waiting go in with the rewards they have. */
+  private flush(slot: number, ended: boolean): void {
+    for (const p of this.pending[slot]) this.store(p, ended);
+    this.pending[slot].length = 0;
   }
 
   afterStep(): void {
@@ -114,6 +147,8 @@ export class DqnLearner implements Learner {
   }
 
   endEpisode(o: EpisodeOutcome): EpisodeStats {
+    // Cut short by the step limit, not finished: these still have a future.
+    for (let i = 0; i < this.seatCount; i++) this.flush(i, false);
     let reward = 0;
     let score = 0;
     for (let i = 0; i < this.seatCount; i++) {

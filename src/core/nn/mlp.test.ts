@@ -11,6 +11,20 @@ function mse(out: Float32Array, y: Float32Array, batch: number): number {
 }
 
 describe('MLP', () => {
+  it('recycling a dead unit leaves the output alone and lets it learn again', () => {
+    const net = new MLP({ sizes: [3, 4, 2], seed: 5 });
+    const w = net.getWeights();
+    w[12] = -100; // the bias of hidden unit 0: never positive again
+    net.setWeights(w);
+    const rng = mulberry32(3);
+    const x = Float32Array.from({ length: 64 * 3 }, () => rng() * 2 - 1);
+    const before = Float32Array.from(net.forwardBatch(x, 64).subarray(0, 128));
+    expect(net.recycleDormant(x, 64, 0, rng)).toBe(1);
+    const after = net.forwardBatch(x, 64);
+    for (let i = 0; i < 128; i++) expect(after[i]).toBeCloseTo(before[i], 5);
+    expect(net.recycleDormant(x, 64, 0, rng)).toBe(0);
+  });
+
   it('backprop matches finite differences', () => {
     const net = new MLP({ sizes: [4, 6, 5, 3], seed: 7, maxGradNorm: 0 });
     const rng = mulberry32(99);

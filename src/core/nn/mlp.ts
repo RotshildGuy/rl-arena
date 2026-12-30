@@ -269,6 +269,53 @@ export class MLP implements Net {
   setLearningRate(lr: number): void {
     this.lr = lr;
   }
+
+  /**
+   * Give hidden units that have gone silent a fresh start (ReDo, Sokar et al.
+   * 2023). A ReLU unit whose input is never positive outputs nothing, gets no
+   * gradient and so never comes back; over a long training life most of a
+   * layer can go that way and what is left can no longer learn anything new.
+   *
+   * A unit is silent when its mean activation over the batch `x` is at most
+   * `tau` of its layer's average. It gets new incoming weights and its
+   * outgoing ones are zeroed, so for a truly dead unit the network computes
+   * exactly what it did before. Returns how many units were recycled.
+   */
+  recycleDormant(x: Float32Array, batch: number, tau: number, rng: Rng): number {
+    this.forwardBatch(x, batch);
+    let recycled = 0;
+    for (let l = 0; l < this.nLayers - 1; l++) {
+      const nIn = this.sizes[l];
+      const n = this.sizes[l + 1];
+      const nNext = this.sizes[l + 2];
+      const act = this.a[l + 1];
+      const mean = new Float64Array(n);
+      let layerMean = 0;
+      for (let bi = 0; bi < batch; bi++) for (let u = 0; u < n; u++) mean[u] += act[bi * n + u];
+      for (let u = 0; u < n; u++) layerMean += mean[u] / n;
+      const std = Math.sqrt(2 / nIn);
+      for (let u = 0; u < n; u++) {
+        if (mean[u] > tau * layerMean) continue;
+        recycled++;
+        for (let i = 0; i < nIn; i++) {
+          const k = u * nIn + i;
+          this.W[l][k] = randn(rng) * std;
+          this.mW[l][k] = 0;
+          this.vW[l][k] = 0;
+        }
+        this.b[l][u] = 0;
+        this.mB[l][u] = 0;
+        this.vB[l][u] = 0;
+        for (let o = 0; o < nNext; o++) {
+          const k = o * n + u;
+          this.W[l + 1][k] = 0;
+          this.mW[l + 1][k] = 0;
+          this.vW[l + 1][k] = 0;
+        }
+      }
+    }
+    return recycled;
+  }
 }
 
 /** He init for ReLU layers; a tighter spread on the linear head keeps early Q-values tame. */

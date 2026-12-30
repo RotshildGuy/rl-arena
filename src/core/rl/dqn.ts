@@ -17,6 +17,14 @@ export interface DqnHyper {
   lrHoldSteps: number;
   lrDecaySteps: number;
   gamma: number;
+  /**
+   * Real rewards added up before the network's own estimate takes over. With
+   * one, a driver trained for millions of updates could start believing its own
+   * inflated estimates - a real one valued every position at 200, then 600,
+   * where about 35 was true - and no amount of training brought it back. Ten
+   * steps of what really happened keep the estimates tied to the race.
+   */
+  nStep: number;
   batchSize: number;
   bufferSize: number;
   /** Copy online -> target every N gradient steps. */
@@ -30,6 +38,10 @@ export interface DqnHyper {
   trainEvery: number;
   doubleDqn: boolean;
   huberDelta: number;
+  /** Recycle silent hidden units every N gradient steps. 0 disables. */
+  recycleEvery: number;
+  /** A unit is silent at this share of its layer's mean activation or less. */
+  recycleTau: number;
 }
 
 export const DEFAULT_HYPER: DqnHyper = {
@@ -39,6 +51,7 @@ export const DEFAULT_HYPER: DqnHyper = {
   lrHoldSteps: 100_000,
   lrDecaySteps: 100_000,
   gamma: 0.99,
+  nStep: 10,
   batchSize: 32,
   bufferSize: 100_000,
   targetSync: 1000,
@@ -49,7 +62,11 @@ export const DEFAULT_HYPER: DqnHyper = {
   trainEvery: 1,
   doubleDqn: true,
   huberDelta: 1.0,
+  recycleEvery: 5000,
+  recycleTau: 0.01,
 };
+
+const PROBE_SIZE = 1024;
 
 /** Double DQN with a replay buffer, a target network and Huber loss. */
 export class DqnAgent {
@@ -66,8 +83,13 @@ export class DqnAgent {
   /** Gradient steps taken. */
   gradSteps = 0;
 
+  /** Gradient steps since this agent was built, which is what recycling counts. */
+  private sessionGradSteps = 0;
+
   private readonly rng: Rng;
   private readonly batch: Batch;
+  /** A wider sample, for judging which units are silent. */
+  private readonly probe: Batch;
   private readonly qNextTarget: Float32Array;
   private readonly qNextOnline: Float32Array;
   private readonly dOut: Float32Array;
@@ -83,6 +105,7 @@ export class DqnAgent {
     this.buffer = new ReplayBuffer(this.hyper.bufferSize, obsSize);
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.batch = this.buffer.makeBatch(this.hyper.batchSize);
+    this.probe = this.buffer.makeBatch(PROBE_SIZE);
     this.qNextTarget = new Float32Array(this.hyper.batchSize * nActions);
     this.qNextOnline = new Float32Array(this.hyper.batchSize * nActions);
     this.dOut = new Float32Array(this.hyper.batchSize * nActions);
@@ -120,8 +143,8 @@ export class DqnAgent {
     return best;
   }
 
-  remember(obs: Float32Array, action: number, reward: number, nextObs: Float32Array, done: boolean): void {
-    this.buffer.push(obs, action, reward, nextObs, done);
+  remember(obs: Float32Array, action: number, reward: number, nextObs: Float32Array, done: boolean, discount = this.hyper.gamma): void {
+    this.buffer.push(obs, action, reward, nextObs, done ? 0 : discount);
     this.envSteps++;
   }
 
@@ -132,7 +155,7 @@ export class DqnAgent {
   /** One gradient step. Returns the mean Huber loss, or null if still warming up. */
   trainStep(): number | null {
     if (!this.canTrain) return null;
-    const { batchSize, gamma, doubleDqn, huberDelta } = this.hyper;
+    const { batchSize, doubleDqn, huberDelta } = this.hyper;
     const nA = this.nActions;
     const b = this.batch;
     this.buffer.sample(b, this.rng);
@@ -151,7 +174,7 @@ export class DqnAgent {
     for (let i = 0; i < batchSize; i++) {
       const off = i * nA;
       let bootstrap = 0;
-      if (!b.dones[i]) {
+      if (b.discounts[i] > 0) {
         if (doubleDqn) {
           let arg = 0;
           let bestV = this.qNextOnline[off];
@@ -168,7 +191,7 @@ export class DqnAgent {
           bootstrap = bestV;
         }
       }
-      const targetQ = b.rewards[i] + gamma * bootstrap;
+      const targetQ = b.rewards[i] + b.discounts[i] * bootstrap;
       const a = b.actions[i];
       const err = qCur[off + a] - targetQ;
       const absErr = Math.abs(err);
@@ -182,9 +205,16 @@ export class DqnAgent {
     this.online.setLearningRate(this.learningRate);
     this.online.step();
     this.gradSteps++;
+    this.sessionGradSteps++;
+    if (this.hyper.recycleEvery > 0 && this.sessionGradSteps % this.hyper.recycleEvery === 0) this.recycle();
     if (this.gradSteps % this.hyper.targetSync === 0) this.target.copyFrom(this.online);
 
     return lossSum / batchSize;
+  }
+
+  private recycle(): void {
+    this.buffer.sample(this.probe, this.rng);
+    this.online.recycleDormant(this.probe.obs, this.probe.size, this.hyper.recycleTau, this.rng);
   }
 
   getWeights(): Float32Array {
