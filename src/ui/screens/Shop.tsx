@@ -27,10 +27,12 @@ import { settledResults } from '../../core/champ/timing';
 import { teamColor, teamLook } from '../../core/champ/livery';
 import { drawCarPreview, type CarLook } from '../../core/games/racing/render';
 import { myShop, saveShop } from '../../storage/shop';
+import { ClockOffError } from '../../storage/clock';
 import { useT } from '../../i18n';
 import { Celebration } from '../components/Celebration';
 import { Icon } from '../components/Icon';
 import { PageArt } from '../components/PageArt';
+import { packKey, useSeenPacks, useUnopenedPacks } from '../packsSeen';
 import { CarViewer, type CarView } from '../three/CarViewer';
 
 /** In the order they are shown; titles and hints are in the dictionary (`shop.sections`). */
@@ -51,6 +53,8 @@ export function Shop() {
   const s = words.shop;
   const { competitor, showToast, go } = useApp();
   const { state } = useChampionship();
+  const unopened = useUnopenedPacks();
+  const seen = useSeenPacks();
   const [doc, setDoc] = useState<ShopDoc | null>(null);
   const [trial, setTrial] = useState<Equipped>({});
   // What was tried last: a trail, a flame or smoke only shows from above.
@@ -70,8 +74,8 @@ export function Shop() {
   const wallet = useMemo(() => {
     if (!state || !doc) return null;
     const now = Date.now();
-    return earnedCoins(uid, state.cards, settledResults(state.cards, state.results, now), now, doc.gifts);
-  }, [state, uid, doc]);
+    return earnedCoins(uid, state.cards, settledResults(state.cards, state.results, now), now, doc.gifts, (g) => seen.has(packKey(uid, g)));
+  }, [state, uid, doc, seen]);
 
   if (!state || !wallet || !doc || !mine) return <PageSkeleton variant="cards" />;
 
@@ -81,7 +85,7 @@ export function Shop() {
     .sort((a, b) => a.createdAt - b.createdAt);
 
   // Bets count too: won coins can be spent, coins on an open bet cannot.
-  const balance = wallet.total - spent(doc.purchases) + mine.book.net;
+  const balance = mine.balance;
   const owned = new Set(doc.purchases);
   // A pack prize is not the shop's: it is won in a pack and worn from the garage's design screen.
   // The paint a team's name already gives its car is its own: shown as owned, never sold.
@@ -119,14 +123,15 @@ export function Shop() {
     setBusy(true);
     setError(null);
     try {
-      await saveShop(uid, next);
-      setDoc(next);
+      setDoc(await saveShop(uid, next));
       setTrial({});
       showToast(done);
     } catch (e) {
       const code = (e as { code?: string })?.code;
       setError(
-        code === 'permission-denied'
+        e instanceof ClockOffError
+          ? s.clockOff
+          : code === 'permission-denied'
           ? s.denied
           : s.saveFailed,
       );
@@ -178,8 +183,9 @@ export function Shop() {
           <div className="muted small">{s.intro}</div>
         </div>
         <div className="actions">
-          <button className="small" onClick={() => go('packs')}>
+          <button className="small has-dot" onClick={() => go('packs')}>
             <Icon name="gift" /> {words.packShop.toPacks}
+            {unopened > 0 && <span className="notify-dot" role="img" aria-label={words.packShop.unopened(unopened)} />}
           </button>
           <span className="pill" style={{ fontSize: 15 }}>
             <Coin /> <span className="mono" style={{ fontWeight: 800 }}>{balance}</span> {s.coins}

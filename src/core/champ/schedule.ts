@@ -149,6 +149,14 @@ export function lockAtForRound(round: number): number {
   return startsAtForRound(round) - LOCK_BEFORE_MS;
 }
 
+/**
+ * When a pack waiting for a round can be opened: browsers fetch the round's
+ * card as its broadcast opens, a few minutes after the lock that draws it.
+ */
+export function packsOpenAtForRound(round: number): number {
+  return startsAtForRound(round) - BROADCAST_OPENS_MS;
+}
+
 /** The most recent round whose lights have already gone out. 0 before round 1. */
 export function currentRound(now = Date.now()): number {
   if (now < startsAtForRound(1)) return 0;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageSkeleton } from '../components/PageSkeleton';
 import { useApp } from '../store';
 import { useChampionship, useNow } from '../useChampionship';
@@ -12,11 +12,13 @@ import {
   giftDay,
   locker,
   packPrizes,
+  inOpeningOrder,
   packsOpen,
+  revealed,
   type GiftRecord,
   type OpenedPack,
 } from '../../core/champ/packs';
-import { lockAtForRound, seasonRange } from '../../core/champ/schedule';
+import { lockAtForRound, packsOpenAtForRound, seasonRange } from '../../core/champ/schedule';
 import { teamColor, teamLook } from '../../core/champ/livery';
 import type { CarLook } from '../../core/games/racing/render';
 import { myShop, onShopChanged } from '../../storage/shop';
@@ -25,23 +27,7 @@ import { dateText, whenText } from '../format';
 import { ItemArt } from './Design';
 import { Icon } from '../components/Icon';
 import { PageArt } from '../components/PageArt';
-
-/** Packs this browser has already watched being opened: the reveal is shown once, the prizes are the team's either way. */
-const SEEN_KEY = 'rl-arena-packs-seen';
-function readSeen(): Set<string> {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]') as string[]);
-  } catch {
-    return new Set();
-  }
-}
-function markSeen(keys: string[]): void {
-  try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify([...new Set([...readSeen(), ...keys])]));
-  } catch {
-    // A private window: the reveal comes again next time, nothing else changes.
-  }
-}
+import { markSeen, packKey, useSeenPacks } from '../packsSeen';
 
 /** A gift day as a date, read at its middle so no time zone moves it to the day before. */
 const dayDate = (g: GiftRecord) => dateText(g.day * DAY_MS + DAY_MS / 2);
@@ -60,9 +46,10 @@ export function Packs() {
   const { state } = useChampionship();
   const now = useNow(15_000);
   const [doc, setDoc] = useState<ShopDoc | null>(null);
-  const [seen, setSeen] = useState(readSeen);
+  const seen = useSeenPacks();
   const [opening, setOpening] = useState<OpenedPack[] | null>(null);
   const [tick, setTick] = useState(0);
+  const closeOpening = useCallback(() => setOpening(null), []);
   const uid = state?.uid ?? '';
 
   // Read again when today's gift lands (it is claimed as the app opens, maybe while this screen is up).
@@ -88,16 +75,17 @@ export function Packs() {
   // Days until the next premium, today included while it is still to come.
   const toPremium = STREAK_DAYS - (streak % STREAK_DAYS) - (claimedToday ? 0 : 1);
   const firstPackRound = seasonRange(PACKS_SEASON).first;
-  const key = (g: GiftRecord) => `${uid}:${g.day}`;
+  const key = (g: GiftRecord) => packKey(uid, g);
   const ready = box.opened.filter((o) => !seen.has(key(o.gift)));
-  const history = box.opened.filter((o) => seen.has(key(o.gift))).reverse();
+  // What was new and what was a duplicate goes by the order the packs were opened in.
+  const order = [...seen];
+  const watched = box.opened
+    .filter((o) => seen.has(key(o.gift)))
+    .sort((a, b) => order.indexOf(key(a.gift)) - order.indexOf(key(b.gift)));
+  const history = inOpeningOrder(watched).sort((a, b) => b.gift.day - a.gift.day);
+  const startOpening = (list: OpenedPack[]) => setOpening(inOpeningOrder([...watched, ...list]).slice(watched.length));
   const prizes = packPrizes();
-
-  const finishOpening = (list: OpenedPack[]) => {
-    markSeen(list.map((o) => key(o.gift)));
-    setSeen(readSeen());
-    setOpening(null);
-  };
+  const shown = revealed(box, (g) => seen.has(key(g)));
 
   return (
     <div className="packs-screen">
@@ -108,7 +96,7 @@ export function Packs() {
           <div className="muted small">{p.intro}</div>
         </div>
         <div className="actions">
-          <span className="pill">{p.collection(box.owned.size, prizes.length)}</span>
+          <span className="pill">{p.collection(shown.owned.size, prizes.length)}</span>
         </div>
       </div>
 
@@ -151,7 +139,7 @@ export function Packs() {
           <div className="head">
             <div className="eyebrow">{p.ready}</div>
             <div className="fill" />
-            <button className="primary" onClick={() => setOpening(ready)}>
+            <button className="primary" onClick={() => startOpening(ready)}>
               <Icon name="gift" /> {ready.length > 1 ? `${p.openAll} (${ready.length})` : p.open}
             </button>
           </div>
@@ -160,7 +148,7 @@ export function Packs() {
               <button
                 key={o.gift.day}
                 className={`pack-box pack-${o.type} small-box wobble`}
-                onClick={() => setOpening([o])}
+                onClick={() => startOpening([o])}
                 aria-label={`${p.open} ${p.packOf(dayDate(o.gift))}`}
               >
                 <span className="pack-box-mark">{o.type === 'premium' ? <Icon name="star" /> : '?'}</span>
@@ -185,7 +173,7 @@ export function Packs() {
             ))}
           </div>
           <div className="small muted" style={{ marginTop: 8 }}>
-            {[...new Set(box.waiting.map(({ gift }) => gift.round))].map((r) => p.opensAt(r, whenText(lockAtForRound(r), now))).join(' · ')}
+            {[...new Set(box.waiting.map(({ gift }) => gift.round))].map((r) => p.opensAt(r, whenText(packsOpenAtForRound(r), now))).join(' · ')}
           </div>
         </div>
       )}
@@ -266,7 +254,7 @@ export function Packs() {
           <span className="tiny muted">
             {p.dupesTotal}{' '}
             <span className="mono" dir="ltr" style={{ fontWeight: 800 }}>
-              +{box.coins}
+              +{shown.coins}
             </span>
           </span>
         </div>
@@ -283,23 +271,37 @@ export function Packs() {
             </div>
           ))}
         </div>
-        {box.owned.size >= prizes.length && (
+        {shown.owned.size >= prizes.length && (
           <div className="small" style={{ marginTop: 8 }}>
             {p.allOwned}
           </div>
         )}
       </div>
 
-      {opening && <PackOpening packs={opening} color={color} look={look} onDone={() => finishOpening(opening)} />}
+      {opening && <PackOpening packs={opening} color={color} look={look} onOpen={(o) => markSeen([key(o.gift)])} onDone={closeOpening} />}
     </div>
   );
 }
 
 /**
  * The opening: the pack shakes until it is tapped, bursts, and the prizes come
- * out one at a time - face down first, then turned over, the rarest last.
+ * out one at a time - face down first, then turned over, the rarest last. A
+ * pack counts as opened the moment its seal breaks, so leaving in the middle
+ * keeps every pack not reached yet.
  */
-function PackOpening({ packs, color, look, onDone }: { packs: OpenedPack[]; color: string; look: CarLook; onDone(): void }) {
+function PackOpening({
+  packs,
+  color,
+  look,
+  onOpen,
+  onDone,
+}: {
+  packs: OpenedPack[];
+  color: string;
+  look: CarLook;
+  onOpen(pack: OpenedPack): void;
+  onDone(): void;
+}) {
   const words = useT();
   const p = words.packShop;
   const rarityWords = words.shop.packs.rarity;
@@ -325,6 +327,7 @@ function PackOpening({ packs, color, look, onDone }: { packs: OpenedPack[]; colo
   }, [onDone]);
 
   const step = () => {
+    if (shown < 0) onOpen(pack);
     if (shown < total) setShown(shown + 1);
     else if (which < packs.length - 1) {
       setWhich(which + 1);
@@ -335,6 +338,16 @@ function PackOpening({ packs, color, look, onDone }: { packs: OpenedPack[]; colo
   const done = shown >= total;
   return (
     <div className={`pack-open-backdrop glow-${RARITIES[best]}`} role="dialog" aria-modal="true" aria-label={label} onClick={step}>
+      <button
+        className="ghost small pack-open-close"
+        aria-label={words.misc.close}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDone();
+        }}
+      >
+        <Icon name="close" />
+      </button>
       <div className="pack-open-stage">
         <div className="eyebrow">
           {p.types[pack.type].name} · {label}

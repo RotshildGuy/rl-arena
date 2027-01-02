@@ -1,6 +1,7 @@
 import { claimDailyGift } from '../storage/shop';
 import { HOUSE_UID } from '../core/champ/house';
 import { useChampionship } from './useChampionship';
+import { useUnopenedPacks } from './packsSeen';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useApp, type Screen } from './store';
 import { getCloudStatus, subscribeCloudStatus } from '../storage';
@@ -139,13 +140,18 @@ function Arena() {
   // into the next day.
   const { state: champ } = useChampionship();
   const champUid = champ?.uid ?? '';
+  const unopened = useUnopenedPacks();
   const showToast = useApp((s) => s.showToast);
   useEffect(() => {
     if (!champUid || champUid === HOUSE_UID) return;
     const claim = () =>
-      void claimDailyGift(champUid).then((got) => {
-        if (got) showToast(got.type === 'premium' ? t.packShop.giftPremium : t.packShop.giftToday);
-      });
+      void claimDailyGift(champUid).then(
+        (got) => {
+          if (got) showToast(got.type === 'premium' ? t.packShop.giftPremium : t.packShop.giftToday);
+        },
+        // Only a wrong clock gets here.
+        () => showToast(t.shop.clockOff),
+      );
     claim();
     const id = setInterval(claim, 10 * 60 * 1000);
     return () => clearInterval(id);
@@ -184,6 +190,8 @@ function Arena() {
   const nav = (
     <nav className={narrow ? 'nav bottom' : 'nav'} aria-label={t.app.mainNav}>
       {TABS.map((tab) => {
+        // A pack is waiting to be opened: the shop is the way to it.
+        const dot = tab.id === 'shop' && unopened > 0;
         // The garage is the only tab the guide ever points at, and it does
         // so for two different reasons: nothing built yet, or something
         // built that never made it onto the grid.
@@ -196,12 +204,13 @@ function Arena() {
           >
             <button
               className={screen === tab.id || tab.also?.includes(screen) ? 'on' : ''}
-              aria-label={t.app.tabs[tab.id]}
+              aria-label={dot ? `${t.app.tabs[tab.id]}, ${t.packShop.unopened(unopened)}` : t.app.tabs[tab.id]}
               aria-current={screen === tab.id || tab.also?.includes(screen) ? 'page' : undefined}
               onClick={() => go(tab.id)}
             >
               <span className="glyph" aria-hidden="true"><Icon name={tab.glyph} /></span>
               <span>{t.app.tabs[tab.id]}</span>
+              {dot && <span className="notify-dot" aria-hidden="true" />}
             </button>
           </CoachAnchor>
         );

@@ -253,6 +253,38 @@ export function locker(uid: string, gifts: GiftRecord[], cards: RaceCard[]): Loc
   return { owned, coins, opened, waiting };
 }
 
+/**
+ * The same packs, opened in the order given: a prize is a duplicate when a
+ * pack before it in this order already gave it. What duplicates pay in all
+ * does not depend on the order, because every copy of a prize is worth the same.
+ */
+export function inOpeningOrder(packs: OpenedPack[]): OpenedPack[] {
+  const had = new Set<string>();
+  return packs.map((o) => ({
+    ...o,
+    items: o.items.map(({ id }) => {
+      const dupe = had.has(id);
+      had.add(id);
+      return { id, dupe, coins: dupe ? DUPE_COINS[ITEM_BY_ID.get(id)!.rarity!] : 0 };
+    }),
+  }));
+}
+
+/**
+ * The part of a locker its owner has looked at. A team has its prizes from the
+ * lock, and every browser counts them from then; its own screens keep quiet
+ * about a pack until the owner opens it (`opened`), a duplicate of a prize in
+ * a pack still closed included.
+ */
+export function revealed(box: Locker, opened: (g: GiftRecord) => boolean): { owned: Set<string>; coins: number; dupes: number } {
+  const items = inOpeningOrder(box.opened.filter((o) => opened(o.gift))).flatMap((o) => o.items);
+  return {
+    owned: new Set(items.map((x) => x.id)),
+    coins: items.reduce((n, x) => n + x.coins, 0),
+    dupes: items.filter((x) => x.dupe).length,
+  };
+}
+
 /** The chance, in percent, that one prize of a pack is this particular item. */
 export function itemChance(type: PackType, id: string): number {
   const rarity = ITEM_BY_ID.get(id)?.rarity;

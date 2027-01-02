@@ -2,6 +2,7 @@ import { normalizeShop, type ShopDoc } from '../core/champ/shop';
 import { giftDay, giftPacks, newGift, packsOpen, type GiftRecord, type PackTypeId } from '../core/champ/packs';
 import { firebaseConfigured } from './firebase';
 import { cloudDisabled } from './cloudStatus';
+import { ClockOffError, clockOff } from './clock';
 
 /**
  * `shop/{uid}`: a team's purchases and what its car wears. Public to read,
@@ -38,20 +39,51 @@ export function getShop(uid: string): Promise<ShopDoc | null> {
       return Promise.resolve(null);
     }
   }
+  return readShop(uid).catch(() => null);
+}
+
+/** One team's document, or null when there is none. Throws when it could not be read: that is not an empty shop. */
+function readShop(uid: string): Promise<ShopDoc | null> {
   let p = cache.get(uid);
   if (!p) {
-    p = fs()
+    const reading = fs()
       .then(({ doc, getDoc, db }) => getDoc(doc(db, 'shop', uid)))
-      .then((snap) => (snap.exists() ? (snap.data() as ShopDoc) : null))
-      .catch(() => null);
-    cache.set(uid, p);
+      .then((snap) => (snap.exists() ? (snap.data() as ShopDoc) : null));
+    // A read that failed is not an answer: the next one asks again.
+    reading.catch(() => cache.get(uid) === reading && cache.delete(uid));
+    cache.set(uid, (p = reading));
   }
   return p;
 }
 
-export async function myShop(uid: string): Promise<ShopDoc> {
+/** This team's own document, read again. Throws when it could not be read, so nothing is ever saved over it by mistake. */
+async function myShopNow(uid: string): Promise<ShopDoc> {
+  if (!online()) return (await getShop(uid)) ?? { ...EMPTY };
   cache.delete(uid);
-  return (await getShop(uid)) ?? { ...EMPTY };
+  return (await readShop(uid)) ?? { ...EMPTY };
+}
+
+const RETRY_MS = 4000;
+const loading = new Map<string, Promise<ShopDoc>>();
+
+/** The same for a screen: a failed read is tried again until it works, and the screen waits. */
+export function myShop(uid: string): Promise<ShopDoc> {
+  let p = loading.get(uid);
+  if (!p) {
+    const attempt = (): Promise<ShopDoc> =>
+      myShopNow(uid).catch(() => new Promise<void>((r) => setTimeout(r, RETRY_MS)).then(attempt));
+    p = attempt().finally(() => loading.delete(uid));
+    loading.set(uid, p);
+  }
+  return p;
+}
+
+/** One write at a time: a claim and a purchase made together must not each write the document without the other. */
+let queue: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job, job);
+  queue = run.catch(() => undefined);
+  return run;
 }
 
 const listeners = new Set<() => void>();
@@ -62,41 +94,79 @@ export function onShopChanged(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-export async function saveShop(uid: string, next: ShopDoc): Promise<void> {
-  // A screen opened before today's gift was claimed holds a document without
-  // it. The claims only ever grow, and the rules refuse a write that drops
-  // one, so the longer list known here wins.
-  const known = await (cache.get(uid) ?? Promise.resolve(null)).catch(() => null);
+const refused = (e: unknown) => (e as { code?: string })?.code === 'permission-denied';
+
+/**
+ * `next`, with anything `known` has that it lacks. A screen may hold a document
+ * from before today's gift or a purchase on another device. Gifts and purchases
+ * only ever grow, and the rules refuse a write that drops one.
+ */
+function caughtUp(next: ShopDoc, known: ShopDoc | null): ShopDoc {
   const gifts = (known?.gifts?.length ?? 0) > (next.gifts?.length ?? 0) ? known!.gifts : next.gifts;
+  const purchases = [...new Set([...(known?.purchases ?? []), ...next.purchases])];
   // Through JSON, so a field cleared to undefined is dropped - Firestore refuses undefined.
-  const doc_ = JSON.parse(JSON.stringify({ ...next, gifts, purchases: [...new Set(next.purchases)], updatedAt: Date.now() })) as ShopDoc;
-  cache.set(uid, Promise.resolve(doc_));
+  return JSON.parse(JSON.stringify({ ...next, gifts, purchases, updatedAt: Date.now() })) as ShopDoc;
+}
+
+async function write(uid: string, next: ShopDoc): Promise<ShopDoc> {
   if (!online()) {
+    const doc_ = caughtUp(next, await getShop(uid));
     localStorage.setItem(LOCAL_KEY, JSON.stringify(doc_));
-    return;
+    return doc_;
   }
   const { doc, setDoc, db } = await fs();
-  await setDoc(doc(db, 'shop', uid), doc_);
+  const put = async (known: ShopDoc | null) => {
+    const doc_ = caughtUp(next, known);
+    await setDoc(doc(db, 'shop', uid), doc_);
+    // Only once it is saved: what was refused must not be read back.
+    cache.set(uid, Promise.resolve(doc_));
+    return doc_;
+  };
+  try {
+    return await put(await (cache.get(uid) ?? Promise.resolve(null)).catch(() => null));
+  } catch (e) {
+    if (!refused(e)) throw e;
+    // The document may have moved on in another tab or device: once more, on top of what is there now.
+    try {
+      return await put(normalizeShop(await myShopNow(uid)));
+    } catch (again) {
+      if (refused(again) && (await clockOff())) throw new ClockOffError();
+      throw again;
+    }
+  }
+}
+
+/** Saves the document and returns it as saved. Throws `ClockOffError` when the device's clock is why it was refused. */
+export function saveShop(uid: string, next: ShopDoc): Promise<ShopDoc> {
+  return inTurn(() => write(uid, next));
 }
 
 /**
  * Today's gift pack (`core/champ/packs.ts`), if packs are on and it is not
  * claimed yet. Returns the claim written, or null. A second tab claiming the
- * same day is refused by the rules and returns null here.
+ * same day is refused by the rules and returns null here, and so does a
+ * document that could not be read: the next try, minutes later, claims it.
+ * Throws only `ClockOffError`, which the player can do something about.
  */
 export async function claimDailyGift(uid: string, now = Date.now()): Promise<{ gift: GiftRecord; type: PackTypeId } | null> {
   if (!uid || !packsOpen(now)) return null;
-  const doc_ = normalizeShop(await myShop(uid));
-  const gifts = doc_.gifts ?? [];
-  const today = giftDay(now);
-  if (gifts.some((g) => g.day >= today)) return null;
   const gift = newGift(now);
+  let gifts: GiftRecord[];
   try {
-    await saveShop(uid, { ...doc_, gifts: [...gifts, gift] });
-  } catch {
+    const claimed = await inTurn(async () => {
+      const doc_ = normalizeShop(await myShopNow(uid));
+      const before = doc_.gifts ?? [];
+      if (before.some((g) => g.day >= giftDay(now))) return null;
+      return write(uid, { ...doc_, gifts: [...before, gift] });
+    });
+    if (!claimed) return null;
+    gifts = claimed.gifts ?? [];
+  } catch (e) {
+    if (e instanceof ClockOffError) throw e;
     return null;
   }
   for (const fn of listeners) fn();
-  const mine = giftPacks([...gifts, gift]).find((p) => p.gift === gift);
+  // Another tab's claim of the same day may be the one that stands: then there is nothing to announce here.
+  const mine = giftPacks(gifts).find((p) => p.gift.day === gift.day && p.gift.at === gift.at);
   return mine ? { gift, type: mine.type } : null;
 }

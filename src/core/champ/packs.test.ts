@@ -7,6 +7,7 @@ import {
   giftDay,
   giftPacks,
   giftValid,
+  inOpeningOrder,
   itemChance,
   locker,
   newGift,
@@ -14,6 +15,7 @@ import {
   packPrizes,
   packRound,
   rarityFor,
+  revealed,
   teamPrizes,
   type GiftRecord,
 } from './packs';
@@ -132,6 +134,36 @@ describe('daily packs', () => {
     expect(early.waiting).toHaveLength(20);
     expect(earnedCoins('u', cards.slice(0, 20), none, 0, gifts).total).toBe(early.coins);
     expect(early.coins).toBeLessThanOrEqual(box.coins);
+  });
+
+  it('show their owner only the prizes and coins of packs already opened', () => {
+    const { gifts, cards } = days(60);
+    const box = locker('u', gifts, cards);
+    const first = gifts.slice(0, 30);
+    const isOpen = (g: GiftRecord) => first.includes(g);
+    const part = locker('u', first, cards);
+    expect(revealed(box, () => false)).toEqual({ owned: new Set(), coins: 0, dupes: 0 });
+    expect(revealed(box, () => true)).toMatchObject({ owned: box.owned, coins: box.coins });
+    expect(revealed(box, isOpen)).toMatchObject({ owned: part.owned, coins: part.coins });
+    expect(part.coins).toBeLessThan(box.coins);
+    const wallet = (opened?: (g: GiftRecord) => boolean) => earnedCoins('u', cards, new Map(), Date.now(), gifts, opened).total;
+    expect(wallet()).toBe(box.coins);
+    expect(wallet(isOpen)).toBe(part.coins);
+    expect(wallet(() => false)).toBe(0);
+  });
+
+  it('call a prize a duplicate by the order packs are opened in, for the same coins in all', () => {
+    const { gifts, cards } = days(60);
+    const { opened, coins } = locker('u', gifts, cards);
+    expect(inOpeningOrder(opened)).toEqual(opened);
+    const back = inOpeningOrder([...opened].reverse());
+    // The first pack opened has nothing to be a duplicate of, whichever it is.
+    expect(back[0].items.every((x) => !x.dupe)).toBe(true);
+    expect(opened[59].items.some((x) => x.dupe) || opened[58].items.some((x) => x.dupe)).toBe(true);
+    expect(back.flatMap((o) => o.items).reduce((n, x) => n + x.coins, 0)).toBe(coins);
+    // Opening only the newest pack says nothing about the older ones.
+    const last = gifts[59];
+    expect(revealed(locker('u', gifts, cards), (g) => g === last)).toMatchObject({ coins: 0, dupes: 0 });
   });
 
   it('cost nothing: no pack and no prize is ever bought with coins', () => {
