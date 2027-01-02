@@ -66,10 +66,19 @@ service cloud.firestore {
           || get(/databases/$(database)/documents/seasons/$(d.seasonId)/races/$(d.raceId)).data.startsAt > nowMs();
       }
 
+      // How many shop orders the team has made: what the bet says of itself,
+      // so spending its winnings later cannot void it, and coins already spent
+      // cannot be staked. A bet may leave it out, and then every purchase counts.
+      function ordersMade() {
+        let shop = /databases/$(database)/documents/shop/$(uid);
+        return exists(shop) ? get(shop).data.get('orders', []).size() : 0;
+      }
+
       allow read: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['id', 'kind', 'market', 'pick', 'stake', 'round', 'raceId', 'seasonId', 'placedAt'])
+        && request.resource.data.keys().hasOnly(['id', 'kind', 'market', 'pick', 'stake', 'round', 'raceId', 'seasonId', 'placedAt', 'orders'])
+        && (!('orders' in request.resource.data) || request.resource.data.orders == ordersMade())
         && request.resource.data.id == betId
         && betId.size() <= 64
         && request.resource.data.kind in ['race', 'season']
@@ -313,10 +322,34 @@ service cloud.firestore {
             && newGift(after[before.size()], before));
       }
 
+      // `orders` dates the purchases: only ever added to, one at a time, stamped
+      // now, and naming only what this very write buys.
+      function ordersOk() {
+        let before = resource != null ? resource.data.get('orders', []) : [];
+        let had = resource != null ? resource.data.purchases : [];
+        let after = request.resource.data.get('orders', []);
+        return after == before
+          || (after is list
+            && after.size() == before.size() + 1
+            && after.size() <= 100
+            && (before.size() == 0 || after[0:before.size()] == before)
+            && newOrder(after[before.size()], had));
+      }
+      function newOrder(o, had) {
+        return o is map
+          && o.keys().hasOnly(['at', 'items'])
+          && stamped(o.at)
+          && o.at >= nowMs() - 5 * 60 * 1000
+          && o.items is list
+          && o.items.size() > 0
+          && request.resource.data.purchases.hasAll(o.items)
+          && !had.hasAny(o.items);
+      }
+
       allow get: if true;
       allow list: if signedIn();
       allow write: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['purchases', 'equipped', 'updatedAt', 'prizes', 'gifts'])
+        && request.resource.data.keys().hasOnly(['purchases', 'equipped', 'updatedAt', 'prizes', 'gifts', 'orders'])
         && request.resource.data.purchases is list
         && request.resource.data.purchases.size() <= 100
         // What was bought stays bought: a browser that failed to read the
@@ -326,7 +359,8 @@ service cloud.firestore {
         && request.resource.data.equipped.size() <= 24
         && (!('prizes' in request.resource.data) || (request.resource.data.prizes is list && request.resource.data.prizes.size() <= 100))
         && stamped(request.resource.data.updatedAt)
-        && giftsOk();
+        && giftsOk()
+        && ordersOk();
     }
   }
 }

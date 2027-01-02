@@ -1061,7 +1061,7 @@ function season5Test(): void {
   check('a bet placed after the lights is void', settleBet(bet({ placedAt: startsAtForRound(r) + 1 }), cards, results, after).status === 'void');
   check('a bet naming another race than its round is void', settleBet(bet({ raceId: raceIdForRound(r + 1) }), cards, results, after).status === 'void');
   check('a race without a result yet is open', settleBet(bet({ round: first + 5, raceId: raceIdForRound(first + 5) }), cards, results, startsAtForRound(first + 5) - 1).status === 'open');
-  const book = betBook([bet({ id: '1', stake: 50 }), bet({ id: '2', stake: 60, pick: 'b0' })], 80, cards, results, after);
+  const book = betBook([bet({ id: '1', stake: 50 }), bet({ id: '2', stake: 60, pick: 'b0' })], 80, () => 0, cards, results, after);
   check('a bet the team could not afford is void', book.rows.find((x) => x.bet.id === '2')?.s.reason === 'funds');
   check('the book adds up', book.net === Math.floor(50 * winOdds) - 50 && book.settledNet === book.net);
   const seasonBet = bet({ kind: 'season', round: first + 2, raceId: raceIdForRound(first + 2), placedAt: startsAtForRound(first + 2) - 1 });

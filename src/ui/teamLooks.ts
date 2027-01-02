@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { earnedCoins } from '../core/champ/coins';
-import { normalizeShop, spent, validLook, type Paint } from '../core/champ/shop';
+import { normalizeShop, spentBefore, validLook, type Paint } from '../core/champ/shop';
 import { teamLocker } from '../core/champ/packs';
 import { settledResults } from '../core/champ/timing';
 import type { RaceCard, RaceResult } from '../core/champ/types';
@@ -76,8 +76,7 @@ export function useTeamPaint(uids: string[]): Map<string, TeamPaint> {
       let betNet = published ?? 0;
       if (published === null && uid === state.uid) {
         const now = Date.now();
-        const budget = earned - spent(shop.purchases);
-        betNet = betBook(localBets(), budget, state.cards, settledResults(state.cards, state.results, now), now).settledNet;
+        betNet = betBook(localBets(), earned, spentBefore(shop), state.cards, settledResults(state.cards, state.results, now), now).settledNet;
       }
       const paint = validLook(doc, earned + betNet, { packs: DEMO_PACKS, won: box.owned });
       if (paint) out.set(uid, paint);

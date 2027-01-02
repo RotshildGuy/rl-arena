@@ -1,6 +1,7 @@
 import type { Bet } from '../core/champ/bets';
 import { firebaseConfigured } from './firebase';
 import { cloudDisabled } from './cloudStatus';
+import { ordersMade } from './shop';
 
 /**
  * A team's bets (`core/champ/bets.ts`) and its public wallet.
@@ -62,11 +63,22 @@ export async function listMyBets(uid: string): Promise<Bet[]> {
 }
 
 export async function placeBet(uid: string, bet: Bet): Promise<void> {
-  if (!online()) {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify([...readLocal(), bet]));
-  } else {
+  // The bet names how many shop orders came before it, and the rules refuse
+  // one that is wrong: a purchase on another device in between is counted again.
+  const place = async () => {
+    const placed: Bet = { ...bet, orders: await ordersMade(uid) };
+    if (!online()) {
+      localStorage.setItem(LOCAL_KEY, JSON.stringify([...readLocal(), placed]));
+      return;
+    }
     const { doc, setDoc, db } = await fs();
-    await setDoc(doc(db, 'users', uid, 'bets', bet.id), bet);
+    await setDoc(doc(db, 'users', uid, 'bets', bet.id), placed);
+  };
+  try {
+    await place();
+  } catch (e) {
+    if ((e as { code?: string })?.code !== 'permission-denied') throw e;
+    await place();
   }
   for (const fn of listeners) fn();
 }

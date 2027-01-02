@@ -82,6 +82,20 @@ describe('the shop document', () => {
     expect(cloud.doc).toMatchObject({ purchases: ['color-navy', 'emblem'], equipped: {}, gifts: [gift] });
   });
 
+  it('dates what each write buys, once', async () => {
+    const held = await shop.myShop('u');
+    expect(await shop.ordersMade('u')).toBe(0);
+    const one = await shop.saveShop('u', { ...held, purchases: ['color-navy', 'number', 'emblem'] });
+    expect(one.orders).toEqual([{ at: one.updatedAt, items: ['number', 'emblem'] }]);
+    // Saved again from the screen's old document: nothing new is bought, and nothing is dated twice.
+    await shop.saveShop('u', { ...held, equipped: {} });
+    await shop.claimDailyGift('u');
+    expect(cloud.doc!.orders).toEqual(one.orders);
+    expect(await shop.ordersMade('u')).toBe(1);
+    const two = await shop.saveShop('u', { ...held, purchases: ['color-navy', 'color-red'] });
+    expect(two.orders!.map((o) => o.items)).toEqual([['number', 'emblem'], ['color-red']]);
+  });
+
   it('does not read back a save that was refused, and recovers afterwards', async () => {
     const held = await shop.myShop('u');
     cloud.refuseAll = true;

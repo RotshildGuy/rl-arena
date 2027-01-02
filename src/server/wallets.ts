@@ -1,6 +1,6 @@
 import { betBook, type Bet } from '../core/champ/bets';
 import { earnedCoins } from '../core/champ/coins';
-import { normalizeShop, spent } from '../core/champ/shop';
+import { normalizeShop, spentBefore } from '../core/champ/shop';
 import { settledResults } from '../core/champ/timing';
 import type { RaceCard, RaceResult } from '../core/champ/types';
 
@@ -42,8 +42,7 @@ export async function settleWallets(store: WalletStore, now: number = Date.now()
     const shop = normalizeShop(await store.shop(uid));
     // Duplicates in opened daily packs pay coins too (`packs.ts`).
     const earned = earnedCoins(uid, cards, settled, now, shop.gifts).total;
-    const budget = earned - spent(shop.purchases);
-    const book = betBook(bets, budget, cards, settled, now);
+    const book = betBook(bets, earned, spentBefore(shop), cards, settled, now);
     await store.putWallet(uid, book.settledNet, now);
     written++;
   }
