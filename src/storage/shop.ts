@@ -99,13 +99,18 @@ const refused = (e: unknown) => (e as { code?: string })?.code === 'permission-d
 /**
  * `next`, with anything `known` has that it lacks. A screen may hold a document
  * from before today's gift or a purchase on another device. Gifts and purchases
- * only ever grow, and the rules refuse a write that drops one.
+ * only ever grow, and the rules refuse a write that drops one. What is bought
+ * in this write becomes a new order, dated now.
  */
 function caughtUp(next: ShopDoc, known: ShopDoc | null): ShopDoc {
   const gifts = (known?.gifts?.length ?? 0) > (next.gifts?.length ?? 0) ? known!.gifts : next.gifts;
   const purchases = [...new Set([...(known?.purchases ?? []), ...next.purchases])];
+  const before = (known?.orders?.length ?? 0) > (next.orders?.length ?? 0) ? known!.orders! : (next.orders ?? []);
+  const items = purchases.filter((id) => !known?.purchases.includes(id));
+  const at = Date.now();
+  const orders = items.length ? [...before, { at, items }] : before.length ? before : undefined;
   // Through JSON, so a field cleared to undefined is dropped - Firestore refuses undefined.
-  return JSON.parse(JSON.stringify({ ...next, gifts, purchases, updatedAt: Date.now() })) as ShopDoc;
+  return JSON.parse(JSON.stringify({ ...next, gifts, purchases, orders, updatedAt: at })) as ShopDoc;
 }
 
 async function write(uid: string, next: ShopDoc): Promise<ShopDoc> {
@@ -139,6 +144,11 @@ async function write(uid: string, next: ShopDoc): Promise<ShopDoc> {
 /** Saves the document and returns it as saved. Throws `ClockOffError` when the device's clock is why it was refused. */
 export function saveShop(uid: string, next: ShopDoc): Promise<ShopDoc> {
   return inTurn(() => write(uid, next));
+}
+
+/** How many orders the team has made, read now: what a bet being placed names (`Bet.orders`). */
+export function ordersMade(uid: string): Promise<number> {
+  return inTurn(async () => normalizeShop(await myShopNow(uid)).orders?.length ?? 0);
 }
 
 /**

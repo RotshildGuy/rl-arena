@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { betBook, type Bet, type BetBook } from '../core/champ/bets';
 import { earnedCoins } from '../core/champ/coins';
-import { normalizeShop, spent, type ShopDoc } from '../core/champ/shop';
+import { normalizeShop, spent, spentBefore, type ShopDoc } from '../core/champ/shop';
 import { settledResults } from '../core/champ/timing';
 import { listMyBets, onBetsChanged } from '../storage/bets';
 import { myShop } from '../storage/shop';
@@ -13,7 +13,7 @@ export interface MyBets {
   book: BetBook;
   /** Coins earned from racing, and from duplicates in opened packs. */
   earned: number;
-  /** Earned minus spent in the shop: what the bets are checked against. */
+  /** Earned minus everything spent in the shop. */
   budget: number;
   /** What there is to spend or bet right now. Coins in a pack not opened here yet are left out. */
   balance: number;
@@ -55,7 +55,7 @@ export function useMyBets(shopDoc?: ShopDoc | null): MyBets | null {
     const settled = settledResults(state.cards, state.results, now);
     const earned = earnedCoins(uid, state.cards, settled, now, doc.gifts).total;
     const budget = earned - spent(doc.purchases);
-    const book = betBook(bets, budget, state.cards, settled, now);
+    const book = betBook(bets, earned, spentBefore(doc), state.cards, settled, now);
     // The bets are checked against every coin, as the server checks them; only
     // the balance shown waits for the pack. Coins already spent on another
     // device, where it was opened, must not show as a debt here.

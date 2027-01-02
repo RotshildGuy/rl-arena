@@ -1,3 +1,4 @@
+import { SHOP_ITEMS, spentBefore } from './shop';
 import { describe, expect, it } from 'vitest';
 import { SETUPS, isSetupId, setupOf, DEFAULT_SETUP } from '../games/racing/setup';
 import { ratingsBefore, BASE_RATING } from './ratings';
@@ -313,7 +314,7 @@ describe('bet book', () => {
   const after = startsAtForRound(FIRST + 6);
 
   it('lets a team go all in, and voids what it cannot afford', () => {
-    const book = betBook([bet({ id: '1', round: R, stake: 40 }), bet({ id: '2', round: R, stake: 1, pick: 'b' })], 40, cards, results, after);
+    const book = betBook([bet({ id: '1', round: R, stake: 40 }), bet({ id: '2', round: R, stake: 1, pick: 'b' })], 40, () => 0, cards, results, after);
     expect(book.rows.find((x) => x.bet.id === '1')!.s.status).toBe('won');
     expect(book.rows.find((x) => x.bet.id === '2')!.s.reason).toBe('funds');
   });
@@ -322,13 +323,31 @@ describe('bet book', () => {
     const win = bet({ id: '1', round: R, stake: 40 });
     const tooSoon = bet({ id: '2', round: R + 1, stake: 30, placedAt: startsAtForRound(R) - 1000 });
     const later = bet({ id: '3', round: R + 1, stake: 30, placedAt: startsAtForRound(R) + 1000 });
-    expect(betBook([win, tooSoon], 40, cards, results, after).rows.find((x) => x.bet.id === '2')!.s.reason).toBe('funds');
-    expect(betBook([win, later], 40, cards, results, after).rows.find((x) => x.bet.id === '3')!.s.reason).toBeUndefined();
+    expect(betBook([win, tooSoon], 40, () => 0, cards, results, after).rows.find((x) => x.bet.id === '2')!.s.reason).toBe('funds');
+    expect(betBook([win, later], 40, () => 0, cards, results, after).rows.find((x) => x.bet.id === '3')!.s.reason).toBeUndefined();
+  });
+
+  it('is not undone by spending the winnings, but never stakes coins already spent', () => {
+    const item = SHOP_ITEMS.find((i) => i.price >= 40 && !i.pack)!;
+    const shop = { purchases: [item.id], orders: [{ at: after, items: [item.id] }] };
+    const status = (b: Partial<Bet>, doc: Parameters<typeof spentBefore>[0]) =>
+      betBook([bet({ id: '1', round: R, stake: 40, ...b })], 40, spentBefore(doc), cards, results, after).rows[0].s;
+    // Bet first, bought with the winnings; then bought first, and bet the same coins.
+    expect(status({ orders: 0 }, shop).status).toBe('won');
+    expect(status({ orders: 1 }, shop).reason).toBe('funds');
+    // A bet that does not say: an old one goes by the dates, a new one counts everything.
+    const at = Date.UTC(2027, 0, 2);
+    const spend = (placedAt: number, when: number) => spentBefore({ ...shop, orders: [{ at: when, items: [item.id] }] })({ placedAt });
+    expect(spend(at, at + 1)).toBe(0);
+    expect(spend(at, at - 1)).toBe(item.price);
+    expect(spend(at + 30 * 24 * HOUR, at + 60 * 24 * HOUR)).toBe(item.price);
+    // An item in no order was bought before they were kept.
+    expect(spentBefore({ purchases: [item.id] })({ orders: 0, placedAt: at })).toBe(item.price);
   });
 
   it('counts open stakes in net but not in what is published', () => {
     const open = bet({ id: '1', round: FIRST + 5, stake: 25 });
-    const book = betBook([open], 100, cards, results, startsAtForRound(FIRST + 5) - 1);
+    const book = betBook([open], 100, () => 0, cards, results, startsAtForRound(FIRST + 5) - 1);
     expect(book).toMatchObject({ net: -25, settledNet: 0, atStake: 25 });
   });
 });

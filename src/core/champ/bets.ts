@@ -45,6 +45,8 @@ export interface Bet {
   raceId: string;
   seasonId: string;
   placedAt: number;
+  /** How many shop orders the team had made by then (`spentBefore`). The security rules check it. */
+  orders?: number;
 }
 
 export const MIN_STAKE = 5;
@@ -366,13 +368,22 @@ export interface BetBook {
 
 /**
  * A team's bets, in the order they were placed, against what it had to bet
- * with: `budget` is its coins earned minus coins spent in the shop. A bet the
+ * with: `earned` is its coins earned, and `spentBy` what it had spent in the
+ * shop when it placed a bet (`spentBefore`) - coins spent after a bet, its own
+ * winnings above all, take nothing from it. `net` is over the bets alone. A bet the
  * team could not afford when it was placed is void - the rules cannot check a
  * balance, so this is where an overdrawn bet is caught.
  */
-export function betBook(bets: Bet[], budget: number, cards: RaceCard[], settled: Map<string, RaceResult>, now: number): BetBook {
+export function betBook(
+  bets: Bet[],
+  earned: number,
+  spentBy: (bet: Bet) => number,
+  cards: RaceCard[],
+  settled: Map<string, RaceResult>,
+  now: number,
+): BetBook {
   const sorted = [...bets].sort((a, b) => a.placedAt - b.placedAt || a.id.localeCompare(b.id));
-  let available = budget;
+  let available = earned;
   let net = 0;
   let settledNet = 0;
   let atStake = 0;
@@ -388,7 +399,7 @@ export function betBook(bets: Bet[], budget: number, cards: RaceCard[], settled:
       }
     }
     let s: Settlement;
-    if (!Number.isInteger(bet.stake) || bet.stake > available) {
+    if (!Number.isInteger(bet.stake) || bet.stake > available - spentBy(bet)) {
       s = { status: 'void', odds: null, payout: 0, reason: 'funds' };
       rows.push({ bet, s });
       continue;

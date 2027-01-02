@@ -236,6 +236,12 @@ export interface Equipped {
 }
 
 /** `shop/{uid}`: everything bought, and what is on the car. */
+/** One visit to the till: what was bought, and when. Kept in the order they were made. */
+export interface Order {
+  at: number;
+  items: string[];
+}
+
 export interface ShopDoc {
   purchases: string[];
   equipped: Equipped;
@@ -251,6 +257,11 @@ export interface ShopDoc {
    * one's prizes are worked out from it and the race card, never stored.
    */
   gifts?: GiftRecord[];
+  /**
+   * When each item was bought. Only ever added to, and the rules date each one
+   * by the server's clock. Items bought before this was kept are in none.
+   */
+  orders?: Order[];
 }
 
 /** The kinds equipped by item id: one item of each on the car at a time. */
@@ -299,19 +310,59 @@ export function normalizeShop(raw: unknown): ShopDoc {
   if (emblem) equipped.emblem = emblem;
   const prizes = Array.isArray(d.prizes) ? d.prizes.filter((p): p is string => typeof p === 'string' && !!ITEM_BY_ID.get(p)?.pack) : [];
   const gifts = normalizeGifts(d.gifts);
+  const orders = normalizeOrders(d.orders);
   return {
     purchases,
     equipped,
     updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : 0,
     ...(prizes.length ? { prizes } : {}),
     ...(gifts.length ? { gifts } : {}),
+    ...(orders.length ? { orders } : {}),
   };
+}
+
+/** A malformed order is kept, empty: a bet names how many orders came before it, so none may move. */
+function normalizeOrders(raw: unknown): Order[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((o) => {
+    const r = (o && typeof o === 'object' ? o : {}) as Record<string, unknown>;
+    return {
+      at: typeof r.at === 'number' ? r.at : 0,
+      items: Array.isArray(r.items) ? r.items.filter((x): x is string => typeof x === 'string') : [],
+    };
+  });
 }
 
 export function spent(purchases: string[]): number {
   return [...new Set(purchases)].reduce((s, id) => s + (ITEM_BY_ID.get(id)?.price ?? 0), 0);
 }
 
+
+/** Bets from before orders were kept name no count: theirs is worked out from the dates. */
+const ORDERS_KEPT_FROM = Date.UTC(2027, 0, 3);
+
+/**
+ * What a team had spent in the shop when it placed a bet: what the bet's
+ * stake is checked against, so spending the winnings later cannot void it.
+ *
+ * `orders` on a bet is how many orders came before it, and the rules check it
+ * against the shop document, so no clock has to be trusted. A bet that does
+ * not say counts as placed after every purchase - except the old ones. So does
+ * an item that is in no order: it was bought before orders were kept.
+ */
+export function spentBefore(doc: Pick<ShopDoc, 'purchases' | 'orders'>): (bet: { orders?: number; placedAt: number }) => number {
+  const all = doc.orders ?? [];
+  return (bet) => {
+    const later =
+      typeof bet.orders === 'number'
+        ? all.slice(Math.max(0, bet.orders))
+        : bet.placedAt < ORDERS_KEPT_FROM
+          ? all.filter((o) => o.at > bet.placedAt)
+          : [];
+    const unpaid = new Set(later.flatMap((o) => o.items));
+    return spent(doc.purchases.filter((id) => !unpaid.has(id)));
+  };
+}
 
 /**
  * The look a team's car may actually wear, or null for "draw the default".
