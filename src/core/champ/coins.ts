@@ -1,7 +1,7 @@
 import { buildStandings } from './points';
 import { hallOfFame, seasonCards } from './seasons';
 import { HOUSE_UID } from './house';
-import { teamLocker, type GiftRecord } from './packs';
+import { revealed, teamLocker, type GiftRecord } from './packs';
 import type { RaceCard, RaceResult } from './types';
 import { t } from '../../i18n/dict';
 
@@ -34,7 +34,8 @@ export interface Wallet {
 /**
  * Pass settled results only (`settledResults`), so a race on air pays nothing
  * until it has been seen. `gifts`, the team's daily pack claims (its shop
- * document's), add what duplicates paid in the packs already opened.
+ * document's), add what duplicates paid in the packs whose lock has come. `opened` narrows
+ * that to packs the owner has looked into, for showing a balance only.
  */
 export function earnedCoins(
   uid: string,
@@ -42,6 +43,7 @@ export function earnedCoins(
   settled: Map<string, RaceResult>,
   now: number,
   gifts?: GiftRecord[],
+  opened?: (g: GiftRecord) => boolean,
 ): Wallet {
   if (!uid || uid === HOUSE_UID) return { total: 0, breakdown: [] };
   let points = 0;
@@ -96,11 +98,8 @@ export function earnedCoins(
   for (const [got, label, coins] of once) if (got) breakdown.push({ label, coins });
 
   // Duplicates in daily packs, once the pack has opened.
-  const box = teamLocker(uid, gifts, cards);
-  if (box.coins) {
-    const dupes = box.opened.reduce((n, o) => n + o.items.filter((x) => x.dupe).length, 0);
-    breakdown.push({ label: words.dupes(dupes), coins: box.coins });
-  }
+  const box = revealed(teamLocker(uid, gifts, cards), opened ?? (() => true));
+  if (box.dupes) breakdown.push({ label: words.dupes(box.dupes), coins: box.coins });
 
   return { total: breakdown.reduce((s, e) => s + e.coins, 0), breakdown };
 }

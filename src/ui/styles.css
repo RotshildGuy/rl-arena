@@ -2806,6 +2806,8 @@ button.sliders-fab:not(.primary):active:not(:disabled) { background: var(--surfa
 .pack-open-backdrop.glow-legendary { background: radial-gradient(circle at 50% 45%, rgba(230, 180, 34, 0.3), transparent 60%), #05060b; }
 .pack-open-backdrop.glow-common { background: radial-gradient(circle at 50% 45%, rgba(154, 163, 181, 0.16), transparent 60%), #05060b; }
 .pack-open-stage { display: grid; justify-items: center; gap: 12px; width: min(100%, 560px); text-align: center; color: #e9edf7; }
+/* A phone has no Escape key. */
+.pack-open-close { position: absolute; top: calc(12px + env(safe-area-inset-top)); inset-inline-end: 12px; color: #e9edf7; }
 .pack-open-hint { min-height: 1.4em; color: #b8c0d4; }
 .pack-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 12px 0; }
 .pack-card { width: 128px; height: 176px; perspective: 800px; animation: pack-deal 0.4s ease-out both; }
@@ -3127,3 +3129,23 @@ button .icon { margin-inline-end: 2px; }
 .car-viewer-bar .segmented[data-slide] button.on { color: #ffffff; }
 button.ghost.shop-party-again,
 button.ghost.shop-party-again:hover:not(:disabled) { color: #ffffff; background: rgba(10, 12, 20, 0.5); }
+
+/* Something is waiting behind this button (a pack to open). The ring keeps it
+   apart from whatever is under it, the lit tab included. */
+.has-dot { position: relative; }
+.notify-dot {
+  position: absolute;
+  top: -3px;
+  inset-inline-end: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ff2d4f;
+  border: 2px solid #fff;
+  pointer-events: none;
+}
+.nav .notify-dot { top: 3px; inset-inline-end: 5px; }
+@media (max-width: 900px) {
+  /* On the phone the tab is as wide as a fifth of the screen: beside the icon, not in the far corner. */
+  .nav .notify-dot { top: 5px; inset-inline-end: calc(50% - 18px); }
+}

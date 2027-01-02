@@ -44,6 +44,7 @@ export const shop: typeof He.shop = {
   },
 
   denied: "The server refused to save: the shop isn't enabled in Firestore yet (the shop rule is missing). It will work once the rule is published.",
+  clockOff: "This device's clock is off, so the server does not save purchases, looks or packs. Set it to automatic time and try again.",
   saveFailed: 'Saving failed. Check the connection and try again.',
   onCar: (label) => `${label} on the car`,
   backToDefault: 'Back to the default',

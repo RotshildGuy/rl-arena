@@ -288,6 +288,7 @@ service cloud.firestore {
       function newGift(g, before) {
         return g is map
           && g.keys().hasOnly(['day', 'at', 'round', 'raceId', 'seasonId'])
+          && g.day is int
           && g.day == today()
           && (before.size() == 0 || before[before.size() - 1].day < g.day)
           && g.round is int
@@ -307,7 +308,8 @@ service cloud.firestore {
           || (after is list
             && after.size() == before.size() + 1
             && after.size() <= 2000
-            && after[0:before.size()] == before
+            // An empty slice, after[0:0], is an error in the rules language: the first claim has nothing to compare.
+            && (before.size() == 0 || after[0:before.size()] == before)
             && newGift(after[before.size()], before));
       }
 
@@ -317,6 +319,9 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['purchases', 'equipped', 'updatedAt', 'prizes', 'gifts'])
         && request.resource.data.purchases is list
         && request.resource.data.purchases.size() <= 100
+        // What was bought stays bought: a browser that failed to read the
+        // document must not write an empty one over it.
+        && (resource == null || request.resource.data.purchases.hasAll(resource.data.purchases))
         && request.resource.data.equipped is map
         && request.resource.data.equipped.size() <= 24
         && (!('prizes' in request.resource.data) || (request.resource.data.prizes is list && request.resource.data.prizes.size() <= 100))

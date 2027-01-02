@@ -5,6 +5,7 @@ import { normalizeShop, spent, type ShopDoc } from '../core/champ/shop';
 import { settledResults } from '../core/champ/timing';
 import { listMyBets, onBetsChanged } from '../storage/bets';
 import { myShop } from '../storage/shop';
+import { packKey, useSeenPacks } from './packsSeen';
 import { useChampionship } from './useChampionship';
 
 export interface MyBets {
@@ -14,7 +15,7 @@ export interface MyBets {
   earned: number;
   /** Earned minus spent in the shop: what the bets are checked against. */
   budget: number;
-  /** What there is to spend or bet right now. */
+  /** What there is to spend or bet right now. Coins in a pack not opened here yet are left out. */
   balance: number;
 }
 
@@ -46,6 +47,7 @@ export function useMyBets(shopDoc?: ShopDoc | null): MyBets | null {
     };
   }, [uid, tick, shopDoc]);
 
+  const seen = useSeenPacks();
   const doc = shopDoc === undefined ? shop : shopDoc;
   return useMemo(() => {
     if (!state || !bets || !doc) return null;
@@ -54,8 +56,13 @@ export function useMyBets(shopDoc?: ShopDoc | null): MyBets | null {
     const earned = earnedCoins(uid, state.cards, settled, now, doc.gifts).total;
     const budget = earned - spent(doc.purchases);
     const book = betBook(bets, budget, state.cards, settled, now);
-    return { bets, book, earned, budget, balance: budget + book.net };
+    // The bets are checked against every coin, as the server checks them; only
+    // the balance shown waits for the pack. Coins already spent on another
+    // device, where it was opened, must not show as a debt here.
+    const shown = earnedCoins(uid, state.cards, settled, now, doc.gifts, (g) => seen.has(packKey(uid, g))).total;
+    const balance = budget + book.net;
+    return { bets, book, earned, budget, balance: shown < earned ? Math.max(0, balance - (earned - shown)) : balance };
     // `minute`: odds and settlements move with the clock as race days finish.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, bets, doc, uid, minute]);
+  }, [state, bets, doc, uid, minute, seen]);
 }

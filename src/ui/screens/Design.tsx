@@ -4,7 +4,9 @@ import { EMBLEM_SYMBOLS } from '../../core/champ/emblem';
 import { teamColor, teamLook } from '../../core/champ/livery';
 import { FINISH_FX_MS, drawCarPreview, drawFinishFx, type CarLook } from '../../core/games/racing/render';
 import { myShop, saveShop } from '../../storage/shop';
-import { teamPrizes } from '../../core/champ/packs';
+import { ClockOffError } from '../../storage/clock';
+import { revealed, teamLocker } from '../../core/champ/packs';
+import { packKey, useSeenPacks } from '../packsSeen';
 import { previewEngine } from '../raceAudio';
 import { useApp } from '../store';
 import { useChampionship } from '../useChampionship';
@@ -50,6 +52,7 @@ export function Design() {
   const [open, setOpen] = useState<SlotKind | 'number' | null>(null);
   const [busy, setBusy] = useState(false);
   const uid = state?.uid ?? '';
+  const seen = useSeenPacks();
   /** Tiles per row, measured, so the picker opens right under the row of the tile tapped. */
   const gridRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -81,7 +84,11 @@ export function Design() {
   const myCars = state.entries.filter((e) => e.uid === uid && !e.retired).sort((a, b) => a.createdAt - b.createdAt);
   const driver = myCars[0]?.driver ?? team;
   const bought = new Set(doc.purchases);
-  const prizes = new Set(ownedPrizes(doc, { packs: DEMO_PACKS, won: teamPrizes(uid, doc, state.cards) }));
+  // A prize shows once its pack was opened here, or when the car already wears it (opened on another device).
+  const box = teamLocker(uid, doc.gifts, state.cards);
+  const won = revealed(box, (g) => seen.has(packKey(uid, g))).owned;
+  for (const id of Object.values(doc.equipped)) if (typeof id === 'string' && box.owned.has(id)) won.add(id);
+  const prizes = new Set(ownedPrizes(doc, { packs: DEMO_PACKS, won }));
   /** Shop items that are the team's look anyway: they are the default tile, not items of their own. */
   const defaults = defaultItems(team);
   const isDefault = (it: ShopItem) => defaults[it.kind as SlotKind] === it.id;
@@ -111,11 +118,10 @@ export function Design() {
     const next = { ...doc, equipped: { ...doc.equipped, numbers } };
     setBusy(true);
     try {
-      await saveShop(uid, next);
-      setDoc(next);
+      setDoc(await saveShop(uid, next));
       showToast(n ? s.numberOn(n) : s.noNumber);
-    } catch {
-      showToast(s.saveFailed);
+    } catch (e) {
+      showToast(e instanceof ClockOffError ? s.clockOff : s.saveFailed);
     } finally {
       setBusy(false);
     }
@@ -128,12 +134,11 @@ export function Design() {
     const next = { ...doc, equipped };
     setBusy(true);
     try {
-      await saveShop(uid, next);
-      setDoc(next);
+      setDoc(await saveShop(uid, next));
       showToast(it ? s.onCar(it.label) : s.backToDefault);
       if (it?.kind === 'engine') previewEngine(it.value as NonNullable<CarLook['engine']>);
-    } catch {
-      showToast(s.saveFailed);
+    } catch (e) {
+      showToast(e instanceof ClockOffError ? s.clockOff : s.saveFailed);
     } finally {
       setBusy(false);
     }
